@@ -1,0 +1,153 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: veranda
+  namespace: veranda
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: veranda-reader
+rules:
+  - apiGroups: ["gateway.networking.k8s.io"]
+    resources: ["httproutes"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["ingresses"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["services"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: veranda-reader
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: veranda-reader
+subjects:
+  - kind: ServiceAccount
+    name: veranda
+    namespace: veranda
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: veranda-data
+  namespace: veranda
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: veranda
+  namespace: veranda
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: veranda
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: veranda
+    spec:
+      serviceAccountName: veranda
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: veranda
+          image: ghcr.io/janpuc/veranda:main
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: GOMEMLIMIT
+              value: "20MiB"
+            - name: VERANDA_PUBLIC_URL
+              value: "https://veranda.example.com"
+            - name: VERANDA_DISCOVER_DEFAULT
+              value: "httproute,ingress"
+            - name: VERANDA_SEARCH_URL
+              value: "https://www.google.com/search?q={query}"
+            - name: VERANDA_OIDC_ISSUER
+              valueFrom:
+                secretKeyRef:
+                  name: veranda-secrets
+                  key: oidc-issuer
+            - name: VERANDA_OIDC_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: veranda-secrets
+                  key: oidc-client-id
+            - name: VERANDA_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: veranda-secrets
+                  key: oidc-client-secret
+            - name: VERANDA_SESSION_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: veranda-secrets
+                  key: session-secret
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 20
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 10
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: veranda-data
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: veranda
+  namespace: veranda
+spec:
+  selector:
+    app.kubernetes.io/name: veranda
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

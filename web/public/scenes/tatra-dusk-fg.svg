@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="midRidge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1b2b3e"/>
+      <stop offset="45%" stop-color="#131f2e"/>
+      <stop offset="100%" stop-color="#0a111a"/>
+    </linearGradient>
+    <linearGradient id="frontRidge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#101a27"/>
+      <stop offset="100%" stop-color="#070c14"/>
+    </linearGradient>
+  </defs>
+  <!-- Mid-ground alpine ridge with central peak rising behind/over clock base -->
+  <path d="M0,610 L110,552 L245,590 L385,492 L525,532 L665,436 L775,376 L855,398 L935,368 L1045,455 L1185,498 L1340,440 L1485,520 L1600,492 L1600,1000 L0,1000 Z" fill="url(#midRidge)"/>
+  <!-- Crisp snow/moonlight highlight on ridge edges -->
+  <path d="M665,436 L775,376 L810,388 L758,410 L692,450 Z" fill="#6f89a6" opacity="0.18"/>
+  <path d="M935,368 L1045,455 L995,442 L930,388 Z" fill="#6f89a6" opacity="0.16"/>
+  <!-- Foreground dark valley slope -->
+  <path d="M0,705 Q260,645 520,692 T1060,672 T1600,680 L1600,1000 L0,1000 Z" fill="url(#frontRidge)"/>
+</svg>

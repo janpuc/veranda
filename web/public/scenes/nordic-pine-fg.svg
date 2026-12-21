@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="pineGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#152424"/>
+      <stop offset="50%" stop-color="#0f1b1c"/>
+      <stop offset="100%" stop-color="#070e0f"/>
+    </linearGradient>
+  </defs>
+  <!-- Layered pine canopy rising gently at center to tuck behind clock base -->
+  <path d="M0,625 L48,565 L92,612 L152,525 L208,595 L268,510 L328,582 L392,492 L456,568 L528,472 L592,542 L658,448 L715,505 L768,386 L822,498 L875,412 L932,510 L1002,455 L1068,538 L1140,480 L1212,555 L1288,495 L1360,570 L1445,512 L1525,585 L1600,545 L1600,1000 L0,1000 Z" fill="url(#pineGrad)"/>
+  <!-- Lower dark forest floor -->
+  <path d="M0,710 Q380,668 790,695 T1600,678 L1600,1000 L0,1000 Z" fill="#081011"/>
+</svg>

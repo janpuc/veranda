@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="dawnSky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c3cfd9"/>
+      <stop offset="38%" stop-color="#dce3e8"/>
+      <stop offset="68%" stop-color="#eae7df"/>
+      <stop offset="100%" stop-color="#ced6db"/>
+    </linearGradient>
+    <radialGradient id="sunMist" cx="50%" cy="46%" r="42%">
+      <stop offset="0%" stop-color="#fffaf0" stop-opacity="0.88"/>
+      <stop offset="50%" stop-color="#f2ece1" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#dce3e8" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="farBank" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#9caab3"/>
+      <stop offset="100%" stop-color="#b9c4cb"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#dawnSky)"/>
+  <rect width="1600" height="1000" fill="url(#sunMist)"/>
+  <!-- Soft distant fog bank -->
+  <path d="M0,515 Q260,468 540,498 T1120,480 T1600,505 L1600,1000 L0,1000 Z" fill="url(#farBank)" opacity="0.52"/>
+  <ellipse cx="800" cy="545" rx="760" ry="62" fill="#f3f4f2" opacity="0.55"/>
+</svg>

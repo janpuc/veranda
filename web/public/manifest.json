@@ -1,0 +1,19 @@
+{
+  "name": "Veranda",
+  "short_name": "Veranda",
+  "description": "A quiet personal startpage and service portal",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0d1624",
+  "theme_color": "#162030",
+  "icons": [
+    {
+      "src": "./icons/veranda.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

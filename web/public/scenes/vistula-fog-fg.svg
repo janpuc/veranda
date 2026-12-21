@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="willowRidge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#697982"/>
+      <stop offset="55%" stop-color="#4e5d66"/>
+      <stop offset="100%" stop-color="#37444d"/>
+    </linearGradient>
+    <linearGradient id="river" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#8b9aa3" stop-opacity="0.82"/>
+      <stop offset="100%" stop-color="#4a5861" stop-opacity="0.96"/>
+    </linearGradient>
+  </defs>
+  <!-- Misty foreground foliage and riverbank crest overlapping clock base -->
+  <path d="M0,585 Q120,530 250,555 Q360,490 490,520 Q600,445 715,438 Q795,382 880,418 Q985,435 1095,486 Q1240,455 1385,515 Q1500,510 1600,548 L1600,1000 L0,1000 Z" fill="url(#willowRidge)" opacity="0.88"/>
+  <!-- Quiet misty water band -->
+  <path d="M0,690 Q420,662 840,682 T1600,672 L1600,1000 L0,1000 Z" fill="url(#river)"/>
+  <!-- Foreground reeds and bank -->
+  <path d="M0,785 Q310,748 640,785 T1320,762 T1600,782 L1600,1000 L0,1000 Z" fill="#2e3940"/>
+</svg>

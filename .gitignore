@@ -1,0 +1,22 @@
+# Binaries and build outputs
+/veranda
+/bin/
+/dist/
+/web/node_modules/
+/web/dist/
+/extension/dist/
+/extension/chromium/
+/extension/firefox/
+/internal/webassets/dist/*
+!/internal/webassets/dist/.gitkeep
+
+# Local runtime data
+/data/
+*.db
+*.db-wal
+*.db-shm
+
+# Editor and OS files
+.DS_Store
+.env
+.env.local

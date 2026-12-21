@@ -1,10 +1,24 @@
 {
   "manifest_version": 3,
   "name": "Veranda",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "A quiet, offline-first personal startpage and service portal that opens in 0 ms",
   "chrome_url_overrides": {
     "newtab": "index.html"
+  },
+  "action": {
+    "default_title": "Open Veranda",
+    "default_icon": {
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
   },
   "icons": {
     "48": "icons/icon-48.png",

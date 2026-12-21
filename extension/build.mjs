@@ -22,6 +22,18 @@ for (const target of ["chromium", "firefox"]) {
     path.join(extDir, `manifest.${target}.json`),
     path.join(outDir, "manifest.json")
   );
+  for (const extra of ["background.js", "options.html", "options.js"]) {
+    fs.copyFileSync(path.join(extDir, extra), path.join(outDir, extra));
+  }
+
+  // Strip PWA manifest and OpenSearch link tags from extension index.html
+  const idxPath = path.join(outDir, "index.html");
+  if (fs.existsSync(idxPath)) {
+    let html = fs.readFileSync(idxPath, "utf8");
+    html = html.replace(/\s*<link rel="manifest"[^>]*>\n?/g, "\n");
+    html = html.replace(/\s*<link rel="search"[^>]*>\n?/g, "\n");
+    fs.writeFileSync(idxPath, html, "utf8");
+  }
 
   const iconsDir = path.join(outDir, "icons");
   fs.mkdirSync(iconsDir, { recursive: true });

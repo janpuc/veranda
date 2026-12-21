@@ -862,6 +862,43 @@ async function renderSettingsSheet(): Promise<void> {
   elSheetTitle.textContent = "Settings";
   elSheetBody.innerHTML = "";
 
+  // 0. Extension Sync Config shown first when running inside the browser extension
+  if (isExtensionContext()) {
+    const extCfg = loadExtensionConfig();
+    const extBlock = document.createElement("div");
+    extBlock.className = "settings-block";
+    const extLabel = document.createElement("div");
+    extLabel.className = "settings-label";
+    extLabel.textContent = "Veranda server sync";
+
+    const srvIn = document.createElement("input");
+    srvIn.className = "text-input";
+    srvIn.placeholder = "https://veranda.example.com";
+    srvIn.value = extCfg.serverUrl;
+
+    const tokIn = document.createElement("input");
+    tokIn.className = "text-input";
+    tokIn.type = "password";
+    tokIn.placeholder = "Personal API token";
+    tokIn.value = extCfg.token;
+
+    const saveExtBtn = document.createElement("button");
+    saveExtBtn.type = "button";
+    saveExtBtn.className = "btn";
+    saveExtBtn.textContent = "Save and sync";
+    saveExtBtn.addEventListener("click", async () => {
+      saveExtensionConfig({ serverUrl: srvIn.value, token: tokIn.value });
+      await syncFromServer();
+      showToast("Sync configuration saved");
+    });
+
+    const row = document.createElement("div");
+    row.className = "field-row";
+    row.append(srvIn, tokIn, saveExtBtn);
+    extBlock.append(extLabel, row);
+    elSheetBody.append(extBlock);
+  }
+
   // 1. Wallpapers
   const wallBlock = document.createElement("div");
   wallBlock.className = "settings-block";
@@ -1028,42 +1065,8 @@ async function renderSettingsSheet(): Promise<void> {
   }
   elSheetBody.append(bangBlock);
 
-  // 4. Extension Sync Config (inside extension) OR Personal API Tokens (on web)
-  if (isExtensionContext()) {
-    const extCfg = loadExtensionConfig();
-    const extBlock = document.createElement("div");
-    extBlock.className = "settings-block";
-    const extLabel = document.createElement("div");
-    extLabel.className = "settings-label";
-    extLabel.textContent = "Veranda server sync";
-
-    const srvIn = document.createElement("input");
-    srvIn.className = "text-input";
-    srvIn.placeholder = "https://veranda.example.com";
-    srvIn.value = extCfg.serverUrl;
-
-    const tokIn = document.createElement("input");
-    tokIn.className = "text-input";
-    tokIn.type = "password";
-    tokIn.placeholder = "Personal API token";
-    tokIn.value = extCfg.token;
-
-    const saveExtBtn = document.createElement("button");
-    saveExtBtn.type = "button";
-    saveExtBtn.className = "btn";
-    saveExtBtn.textContent = "Save and sync";
-    saveExtBtn.addEventListener("click", async () => {
-      saveExtensionConfig({ serverUrl: srvIn.value, token: tokIn.value });
-      await syncFromServer();
-      showToast("Sync configuration saved");
-    });
-
-    const row = document.createElement("div");
-    row.className = "field-row";
-    row.append(srvIn, tokIn, saveExtBtn);
-    extBlock.append(extLabel, row);
-    elSheetBody.append(extBlock);
-  } else {
+  // 4. Personal API Tokens (on web)
+  if (!isExtensionContext()) {
     const tokBlock = document.createElement("div");
     tokBlock.className = "settings-block";
     const tokLabel = document.createElement("div");
@@ -1231,10 +1234,16 @@ function handleInitialQueryParams(): void {
   const ask = params.get("ask")?.trim();
   const saved = params.get("saved");
   const saveError = params.get("save_error");
+  const openSettings = params.get("settings");
 
-  if (!ask && !saved && !saveError) return;
+  if (!ask && !saved && !saveError && !openSettings) return;
 
   window.history.replaceState({}, "", window.location.pathname || "/");
+
+  if (openSettings === "1") {
+    openSheet("settings");
+    return;
+  }
 
   if (ask) {
     elCmdInput.value = `? ${ask}`;

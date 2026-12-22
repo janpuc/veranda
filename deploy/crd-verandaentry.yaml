@@ -40,6 +40,8 @@ spec:
                   type: string
                 url:
                   type: string
+                searchUrl:
+                  type: string
                 category:
                   type: string
                 description:
@@ -96,6 +98,17 @@ spec:
                         key:
                           type: string
                 urlFrom:
+                  type: object
+                  properties:
+                    secretKeyRef:
+                      type: object
+                      required: [name, key]
+                      properties:
+                        name:
+                          type: string
+                        key:
+                          type: string
+                searchUrlFrom:
                   type: object
                   properties:
                     secretKeyRef:

@@ -29,6 +29,7 @@ export interface AppItem {
   category: string;
   description?: string;
   url: string;
+  searchUrl?: string;
   iconUrl: string;
   bang?: string;
   dock: DockPolicy;
@@ -56,6 +57,8 @@ export interface BangItem {
   aliases?: string[];
   name: string;
   urlTemplate: string;
+  openUrl?: string;
+  searchable?: boolean;
   iconUrl?: string;
   appId?: string;
   source: "builtin" | "app" | "custom" | "config";

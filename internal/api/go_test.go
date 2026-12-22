@@ -191,6 +191,15 @@ func TestGoRedirectsAndAuthRules(t *testing.T) {
 		t.Fatalf("private bang with cookie: got %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
 
+	// Open-only app bang with trailing query must not silently drop the query
+	reqOpenWithQuery := httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("!k some query"), nil)
+	reqOpenWithQuery.AddCookie(env.sessionCookie)
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, reqOpenWithQuery)
+	if rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "/search?q=") {
+		t.Fatalf("open-only bang with query should fall back to search, got %d -> %q", rec.Code, rec.Header().Get("Location"))
+	}
+
 	reqTok := httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("!docs http")+"&token="+url.QueryEscape(env.apiToken), nil)
 	rec = httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, reqTok)

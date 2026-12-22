@@ -19,12 +19,18 @@ export function findBangByTrigger(trigger: string, bangs: BangItem[]): BangItem 
   );
 }
 
-// Extracts "!bang <rest>" even when pasted or typed rapidly without stopping on the space
+export function isSearchableBang(bang: BangItem): boolean {
+  if (typeof bang.searchable === "boolean") return bang.searchable;
+  return bang.urlTemplate.includes("{query}");
+}
+
+// Extracts "!bang <rest>" ONLY for searchable bangs (those containing {query})
+// Open-only app bangs should never pretend to accept a search query
 export function extractLeadingBang(raw: string, bangs: BangItem[]): { bang: BangItem; rest: string } | null {
   const m = raw.match(/^!([a-z0-9_-]+)\s+(.*)$/i);
   if (!m) return null;
   const found = findBangByTrigger(m[1], bangs);
-  if (!found) return null;
+  if (!found || !isSearchableBang(found)) return null;
   return { bang: found, rest: m[2] };
 }
 
@@ -66,19 +72,18 @@ export function parseDirectURL(input: string): DirectURL | null {
 
 export function buildBangURL(bang: BangItem, query: string): string {
   const q = query.trim();
-  let targetUrl = bang.urlTemplate;
-  if (targetUrl.includes("{query}")) {
+  if (isSearchableBang(bang)) {
     if (q) {
-      targetUrl = targetUrl.replace("{query}", encodeURIComponent(q));
-    } else {
-      try {
-        targetUrl = new URL(targetUrl).origin;
-      } catch {
-        targetUrl = targetUrl.replace("{query}", "");
-      }
+      return bang.urlTemplate.replace("{query}", encodeURIComponent(q));
+    }
+    if (bang.openUrl) return bang.openUrl;
+    try {
+      return new URL(bang.urlTemplate).origin;
+    } catch {
+      return bang.urlTemplate.replace("{query}", "");
     }
   }
-  return targetUrl;
+  return bang.openUrl || bang.urlTemplate;
 }
 
 export function parseBang(input: string, bangs: BangItem[]): ParsedBang | null {
@@ -91,6 +96,8 @@ export function parseBang(input: string, bangs: BangItem[]): ParsedBang | null {
 
   const found = findBangByTrigger(trigger, bangs);
   if (!found) return null;
+  // Do not silently discard a query on an open-only app bang
+  if (!isSearchableBang(found) && query !== "") return null;
 
   return { bang: found, query, targetUrl: buildBangURL(found, query) };
 }

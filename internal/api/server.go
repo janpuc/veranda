@@ -568,6 +568,7 @@ func buildBangs(apps []model.App, cfgBangs, custom []model.CustomBang) []model.B
 			return
 		}
 		b.Trigger = t
+		b.Searchable = strings.Contains(b.URLTemplate, "{query}")
 		if _, exists := byTrigger[t]; !exists {
 			order = append(order, t)
 		}
@@ -579,10 +580,16 @@ func buildBangs(apps []model.App, cfgBangs, custom []model.CustomBang) []model.B
 	}
 	for _, a := range apps {
 		if a.Bang != "" && a.Search != "exclude" {
+			tmpl := a.URL
+			openURL := a.URL
+			if strings.TrimSpace(a.SearchURL) != "" {
+				tmpl = strings.TrimSpace(a.SearchURL)
+			}
 			add(model.Bang{
 				Trigger:     a.Bang,
 				Name:        a.Name,
-				URLTemplate: a.URL,
+				URLTemplate: tmpl,
+				OpenURL:     openURL,
 				IconURL:     a.IconURL,
 				AppID:       a.ID,
 				Source:      "app",

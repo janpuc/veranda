@@ -132,6 +132,9 @@ func mergeDuplicateApp(base, next model.App) model.App {
 	if res.Bang == "" && next.Bang != "" {
 		res.Bang = next.Bang
 	}
+	if res.SearchURL == "" && next.SearchURL != "" {
+		res.SearchURL = next.SearchURL
+	}
 	if res.StatusKey == "" && next.StatusKey != "" {
 		res.StatusKey = next.StatusKey
 	}
@@ -248,6 +251,7 @@ func (r *Registry) loadStatic() {
 			Category:     cat,
 			Description:  strings.TrimSpace(s.Description),
 			URL:          strings.TrimSpace(s.URL),
+			SearchURL:    strings.TrimSpace(s.SearchURL),
 			IconSpec:     strings.TrimSpace(s.Icon),
 			Bang:         strings.ToLower(strings.TrimPrefix(strings.TrimSpace(s.Bang), "!")),
 			Dock:         normalizeDock(s.Dock),
@@ -330,6 +334,10 @@ func parseMetadataApp(prefix, id, defaultCategory, resourceName, defaultURL, sou
 		profilesRaw, _ = get("modes")
 	}
 	bangRaw, _ := get("bang")
+	searchURLRaw, _ := get("search-url")
+	if searchURLRaw == "" {
+		searchURLRaw, _ = get("searchUrl")
+	}
 	iconRaw, _ := get("icon")
 	descRaw, _ := get("description")
 	statusKey, _ := get("status-key")
@@ -342,6 +350,7 @@ func parseMetadataApp(prefix, id, defaultCategory, resourceName, defaultURL, sou
 		Category:     cat,
 		Description:  descRaw,
 		URL:          appURL,
+		SearchURL:    searchURLRaw,
 		IconSpec:     iconRaw,
 		Bang:         strings.ToLower(strings.TrimPrefix(bangRaw, "!")),
 		Dock:         normalizeDock(dockRaw),

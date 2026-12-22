@@ -53,6 +53,8 @@ discovery:
     - id: router
       name: Router
       url: "${ROUTER_URL}"
+      # Optional: include {query} to make this app searchable via its !bang
+      # searchUrl: "https://keep.example.com/dashboard/search?q={query}"
       category: Network
       icon: unifi
       dock: include

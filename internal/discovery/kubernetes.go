@@ -229,6 +229,9 @@ func (r *Registry) reconcileVerandaEntry(ctx context.Context, dc dynamic.Interfa
 	if app.Bang != "" {
 		spec["bang"] = app.Bang
 	}
+	if app.SearchURL != "" {
+		spec["searchUrl"] = app.SearchURL
+	}
 	if app.StatusKey != "" {
 		spec["statusKey"] = app.StatusKey
 	}
@@ -359,6 +362,7 @@ func ParseVerandaEntry(ctx context.Context, u *unstructured.Unstructured, readSe
 		Category:     cat,
 		Description:  resolveField("description", "descriptionFrom"),
 		URL:          appURL,
+		SearchURL:    resolveField("searchUrl", "searchUrlFrom"),
 		IconSpec:     resolveField("icon", "iconFrom"),
 		Bang:         strings.ToLower(strings.TrimPrefix(resolveField("bang", "bangFrom"), "!")),
 		Dock:         normalizeDock(dockRaw),

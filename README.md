@@ -1,60 +1,168 @@
 # Veranda
 
-A calm, offline-first personal startpage and homelab portal (`getveranda.dev`) built to open in 0 ms on desktop and phone.
+**A quiet, 0 ms startpage and homelab portal for desktop and phone.**
 
-## Highlights
+Veranda opens instantly from local cache (even offline), keeps your homelab services organized automatically via Kubernetes or Docker, and stays calm until you type. No blinking status walls, no heavy SPA hydration, under 25 MB RAM.
 
-- **0 ms open, even offline**: Vanilla TypeScript and CSS with locally bundled fonts, Service Worker `Cache-First` shell and scenes, and `Stale-While-Revalidate` `/api/state.json`. Locked full-viewport canvas with zero page scroll.
-- **Image-anchored depth scenes**: Five bundled atmospheric WebP scenes with alpha foreground cutout masks. The clock anchors directly to each scene skyline across desktop and phone aspect ratios so digits tuck cleanly behind mountains, pines, cliffs, and mesas. Configurable clock font (`Oswald`, `Instrument Serif`, `Inter Light`), depth toggle, vertical tuck, size, fade, and custom wallpaper uploads.
-- **Zero-shift omnibox**: Bare domains and IPs open directly, frecency visit memory suggests previously opened sites and apps with favicons (plus optional filtered browser history and bookmarks in the extension), Kagi/DDG style bangs (`!g`, `!b`, `!gmap`, `!y`, `!yt`, `!gh`, `!w`, `!r`, and more) snap into visual inline chips, `?` button opens a shortcut cheatsheet, and AI stays strictly secondary (`Cmd+Enter` or `? <query>`) with app catalog context and live web search grounding.
-- **Flexible profiles**: Define 1, 2, or 10+ profiles in `veranda.yaml` with time-based schedules, adaptive UI switching (hidden for 1, pill for 2 to 3, frosted dropdown for 4+), per-profile app rules, and browser-local default profiles in the extension.
-- **Structured dock**: Uniformly sized pinned apps (`dock: include|exclude|auto`), configurable max pinned count, plus recent non-pinned apps separated by a clean vertical divider, with an uncluttered All Apps drawer and optional Edit mode.
-- **Kubernetes `VerandaEntry` CRD**: Declare external sites or customize discovered services via `VerandaEntry` (`getveranda.dev/v1alpha1`), including `secretRef` and `*From.secretKeyRef` so private internal names and URLs stay out of plaintext GitOps repos. Split-horizon duplicate routes deduplicate automatically.
-- **Lightweight opt-in plugin system**: Configured via a single `veranda.yaml` (with `${ENV_VAR}` secret substitution). Plugins only load when present in config.
-  - Discovery: `kubernetes` (`HTTPRoute`, `Ingress`, `Service`, `VerandaEntry` CRD), `docker` (labels over Unix socket or proxy), `static` YAML
-  - Auth: `none`, `forward_auth`, `oidc`
-  - Curated plugins: `open-meteo` (with expandable 12-hour and 5-day forecast sheet), `gatus`, `uptime-kuma`, `karakeep`, `linkding`, `memos` (notes button appears only when a notes plugin is configured), `home-assistant`, `plex`, `jellyfin`, `immich`, `folder`, `openai`
-  - Custom declarative plugins: `customCommands` and `customAmbient` HTTP rules right in `veranda.yaml`
-- **Address-bar search engine**: Use `https://your-veranda-host/go?q=%s` and `/go/suggest?q=%s` (auto-discovered via `/opensearch.xml`) for instant 302 bang redirects without blocking on login.
+![Veranda Alpine Dusk depth scene with dock and command bar](docs/images/alpine-dusk.webp)
 
-## Quick Local Run
+## Gallery
+
+| Light Auto-Contrast (`Misty Pines` + Editorial Clock) | Inline Bang Search (`Golden Mesa` + `!y`) | Frosted Settings (`Coastal Twilight`) |
+| :---: | :---: | :---: |
+| ![Misty Pines light depth scene](docs/images/misty-pines.webp) | ![Golden Mesa with YouTube bang chip](docs/images/golden-mesa.webp) | ![Settings wallpaper gallery](docs/images/settings-coastal.webp) |
+
+## Why Veranda
+
+- **True 0 ms open, even offline**: Compiled to ~27 KB gzipped vanilla TypeScript and CSS with locally bundled fonts, Service Worker `Cache-First` shell and scenes, and a matching Manifest V3 browser extension for instant `Cmd+T` tabs.
+- **Depth-layered wallpapers**: Five bundled photographic WebP scenes with alpha foreground cutouts so the clock tucks cleanly behind peaks, pines, cliffs, and mesas across desktop and mobile. Upload your own wallpapers or pull from Immich or a local folder.
+- **Smart, zero-shift command bar**: Start typing anywhere on the page. Direct URLs open immediately, visited sites and apps rank by frecency with real favicons, and bangs snap into inline chips.
+- **Open-only vs searchable apps**: Apps without a search URL open immediately (`!ha`, `!p`), while searchable bangs (`!g`, `!y`, `!gh`, `!gmap`) and apps configured with `searchUrl` promote into a `Search <App>` chip.
+- **Secondary AI with context**: Press `Cmd+Enter` or type `? <question>` to stream a brief inline answer grounded with your discovered app catalog and live web search snippets. Never blocks page load and never jumps ahead of regular search.
+- **Flexible profiles**: Works cleanly with 1 profile (zero switcher chrome), 2 to 3 profiles (frosted pill), or 10+ profiles (frosted dropdown), with time-based schedules, per-profile app rules, and browser-local extension defaults.
+- **Opt-in lightweight plugins**: Every integration runs only when present in `veranda.yaml`. Unused plugins start zero background goroutines and render zero UI clutter (for example the Notes drawer appears only when a notes plugin is enabled).
+
+## Quick Start
+
+### Docker Compose
+
+Create a `veranda.yaml` from [veranda.example.yaml](veranda.example.yaml), then run:
+
+```yaml
+services:
+  veranda:
+    image: ghcr.io/janpuc/veranda:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      VERANDA_CONFIG: /config/veranda.yaml
+    volumes:
+      - ./veranda.yaml:/config/veranda.yaml:ro
+      - veranda_data:/data
+      # Optional: mount Docker socket for container label discovery
+      # - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  veranda_data:
+```
+
+### Kubernetes
+
+1. Install the `VerandaEntry` CRD for GitOps external entries and secret-backed fields:
+   ```bash
+   kubectl apply -f deploy/crd-verandaentry.yaml
+   ```
+2. Customize and apply [deploy/kubernetes.yaml](deploy/kubernetes.yaml).
+
+Veranda watches Gateway API `HTTPRoute`, `Ingress`, `Service`, and `VerandaEntry` resources across namespaces, deduplicates split-horizon routes automatically, and caches brand icons locally on `/data`.
+
+### Try Locally with Demo Apps
 
 ```bash
 make build
 VERANDA_DEMO_APPS=true VERANDA_DATA_DIR=./data ./bin/veranda
 ```
 
-Open `http://localhost:8080`. See [veranda.example.yaml](veranda.example.yaml) and [deploy/crd-verandaentry.yaml](deploy/crd-verandaentry.yaml) for full configuration.
+Open `http://localhost:8080`.
 
-## App Annotations & Docker Labels (`getveranda.dev/*`)
+## Command Bar Shortcuts
 
-Use `getveranda.dev/<key>` on Kubernetes `HTTPRoute`, `Ingress`, or `Service` annotations, or `getveranda.dev.<key>` on Docker container labels (containers require `getveranda.dev.enable=true`).
+Click the subtle `?` button inside the command bar at any time to view active shortcuts.
 
-| Key | Example | Default |
-| :--- | :--- | :--- |
-| `enabled` / `enable` | `"true"` / `"false"` | Auto for K8s `HTTPRoute` and `Ingress`, opt-in for `Service` and Docker |
-| `hidden` | `"true"` | Suppresses discovery |
-| `dock` | `"include"` / `"exclude"` / `"auto"` | `"auto"` |
-| `search` | `"include"` / `"exclude"` | `"include"` |
-| `weight` | `"10"` | `"100"` (lower sorts earlier) |
-| `name` | `"Karakeep"` | Title-cased resource name |
-| `category` | `"Reading"` | Title-cased namespace or Compose project |
-| `icon` | `"karakeep"` or `"si:apple"` | Auto-resolved and cached locally |
-| `description` | `"Saved articles"` | Optional subtitle |
-| `url` | `"https://keep.example.com"` | Derived from route or ingress host |
-| `bang` | `"k"` | Auto-generated non-colliding trigger |
-| `profiles` | `"chill,work"` | All configured profiles |
-| `profile.<id>.dock` | `"exclude"` | Per-profile override (`dock`, `search`, `weight`, `hidden`) |
-| `status-key` | `"apps_karakeep"` | Hostname match against status plugin |
+| Input | Action |
+| :--- | :--- |
+| `github.com/org` or `192.168.1.1` | Open URL directly |
+| `!g`, `!b`, `!gmap`, `!y`, `!gh`, `!w`, `!r` | Search with built-in Kagi/DDG style bangs |
+| `!app` | Open a discovered app (or search inside it if `searchUrl` is set) |
+| `? <question>` or `Cmd+Enter` | Ask the optional AI assistant (grounded with apps and web search) |
+| `!save <url>` | Save a link to Karakeep or Linkding (when bookmarks plugin is enabled) |
+| `> <scene>` | Trigger a Home Assistant scene (when actions plugin is enabled) |
 
-## Architecture Decisions
+## Address Bar Search Engine (`/go`)
 
-Architectural decisions are recorded in [docs/decisions/](docs/decisions/README.md) using [MADR](https://adr.github.io/madr/).
+Set Veranda as your browser's default search engine to use your bangs and app shortcuts from the address bar:
 
-## Browser Extension
+- **Search URL**: `https://your-veranda-host/go?q=%s`
+- **Suggestions URL**: `https://your-veranda-host/go/suggest?q=%s`
+
+Browsers also auto-detect Veranda via `/opensearch.xml`. Public bangs and default search work immediately even if your session cookie expires.
+
+## Browser Extension (0 ms New Tab)
+
+Download `veranda-extension-chromium.zip` or `veranda-extension-firefox.zip` from [GitHub Releases](https://github.com/janpuc/veranda/releases), or build locally:
 
 ```bash
 make extension
 ```
 
-Load `extension/chromium` unpacked in Chromium/Dia/Ardia, or `extension/firefox/manifest.json` in Firefox. Click the Veranda toolbar icon or `Extension options` to configure your Veranda URL, Personal API token, browser default profile, and optional browser history autocomplete.
+Load `extension/chromium` unpacked in Chrome, Dia, Ardia, or Brave (or `extension/firefox/manifest.json` in Firefox). Click the Veranda toolbar icon or open Settings to configure:
+
+1. Your Veranda server URL and a Personal API token (created in Veranda web Settings -> **Sync & Account**).
+2. Optional browser-local default profile (for example pinning Work on a work laptop).
+3. Optional browser history and bookmark autocomplete with local favicons.
+
+## Discovering Apps & External Sites
+
+### Kubernetes Annotations & Docker Labels
+
+Add `getveranda.dev/<key>` annotations to any `HTTPRoute`, `Ingress`, or `Service` (or `getveranda.dev.<key>` labels to Docker containers with `getveranda.dev.enable=true`):
+
+| Key | Example | Default |
+| :--- | :--- | :--- |
+| `enabled` / `enable` | `"true"` / `"false"` | Auto for K8s `HTTPRoute` and `Ingress`, opt-in for `Service` and Docker |
+| `hidden` | `"true"` | Suppresses discovery |
+| `name` | `"Karakeep"` | Title-cased resource name |
+| `category` | `"Reading"` | Title-cased namespace or Compose project |
+| `url` | `"https://keep.example.com"` | Derived from route or ingress host |
+| `search-url` | `"https://keep.example.com/search?q={query}"` | Empty (open-only app unless set) |
+| `icon` | `"karakeep"` or `"si:apple"` | Auto-resolved and cached locally |
+| `bang` | `"k"` | Auto-generated non-colliding trigger |
+| `dock` | `"include"` / `"exclude"` / `"auto"` | `"auto"` |
+| `search` | `"include"` / `"exclude"` | `"include"` |
+| `weight` | `"10"` | `"100"` (lower sorts earlier) |
+| `profiles` | `"chill,work"` | All configured profiles |
+| `profile.<id>.dock` | `"exclude"` | Per-profile override (`dock`, `search`, `weight`, `hidden`) |
+| `status-key` | `"apps_karakeep"` | Hostname match against status plugin |
+
+### `VerandaEntry` CRD (External & Secret-Backed Apps)
+
+Add external sites (routers, NAS devices, SaaS tools) in GitOps without exposing private hostnames in public repositories:
+
+```yaml
+apiVersion: getveranda.dev/v1alpha1
+kind: VerandaEntry
+metadata:
+  name: router
+  namespace: network
+spec:
+  category: Network
+  icon: unifi
+  dock: include
+  weight: 10
+  secretRef:
+    name: router-veranda-secret # keys: name, url, description, icon, bang, searchUrl
+```
+
+Set `discovery.kubernetes.syncCrd: true` in `veranda.yaml` if you also want Veranda to auto-generate owned `VerandaEntry` resources from discovered routes. Non-Kubernetes users declare the exact same fields under `discovery.static` in `veranda.yaml` using `${ENV_VAR}` placeholders.
+
+## Plugins
+
+All plugins are strictly opt-in in [veranda.example.yaml](veranda.example.yaml):
+
+| Slot | Built-in Providers | What It Adds |
+| :--- | :--- | :--- |
+| `weather` | `open-meteo`, `home-assistant` | Date/weather pill and clickable 12-hour and 5-day forecast sheet |
+| `status` | `gatus`, `uptime-kuma` | Quiet muted dot on dock/app cards only when degraded or down |
+| `media` | `home-assistant`, `plex`, `jellyfin` | Dismissible frosted now-playing pill only while media is playing |
+| `wallpapers` | `immich`, `folder` | Extra wallpapers synced into the Settings gallery |
+| `bookmarks` | `karakeep`, `linkding` | `!save <url>` quick-save and inline bookmark search |
+| `notes` | `karakeep`, `memos` | Shows the Notes drawer button and saves notes directly to your provider |
+| `actions` | `home-assistant` | `> <scene>` quick scene triggers in the command bar |
+| `ai` | `openai` (OpenAI-compatible) | Secondary `? <query>` answers grounded with app context and SearXNG search |
+| `customCommands` | Declarative HTTP | Add custom `!trigger` webhook actions right in `veranda.yaml` |
+| `customAmbient` | Declarative HTTP | Show conditional quiet status pills above the clock |
+
+## Architecture Decisions
+
+All architectural, plugin, CRD, and UX decisions are recorded in [docs/decisions/](docs/decisions/README.md) using [MADR](https://adr.github.io/madr/).

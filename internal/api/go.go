@@ -271,10 +271,20 @@ func resolveBangURL(rawQuery string, bangs []model.Bang) (string, model.Bang, bo
 			if query != "" {
 				return strings.ReplaceAll(b.URLTemplate, "{query}", url.QueryEscape(query)), b, true
 			}
+			if b.OpenURL != "" {
+				return b.OpenURL, b, true
+			}
 			if u, err := url.Parse(b.URLTemplate); err == nil && u.Scheme != "" && u.Host != "" {
 				return u.Scheme + "://" + u.Host, b, true
 			}
 			return strings.ReplaceAll(b.URLTemplate, "{query}", ""), b, true
+		}
+		// Open-only app bang: only redirect when no search query follows
+		if query != "" {
+			return "", model.Bang{}, false
+		}
+		if b.OpenURL != "" {
+			return b.OpenURL, b, true
 		}
 		return b.URLTemplate, b, true
 	}

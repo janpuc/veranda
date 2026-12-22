@@ -11,6 +11,7 @@ This directory stores architectural decisions for Veranda using [MADR](https://a
 - [ADR-0004](0004-flexible-profiles-and-dock-schema.md): Flexible profiles, schedules, and structured dock schema
 - [ADR-0005](0005-omnibox-ranking-bangs-and-grounded-ai.md): Omnibox ranking, bang chips, `/go` redirects, and grounded secondary AI
 - [ADR-0006](0006-image-anchored-depth-clock-and-locked-viewport.md): Image-anchored depth clock and locked full-viewport canvas
+- [ADR-0007](0007-openable-vs-searchable-apps-and-settings-redesign.md): Distinguish open-only apps from searchable apps and redesign Settings
 
 ## Adding a New Decision
 

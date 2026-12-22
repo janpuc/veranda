@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Veranda",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "A quiet, offline-first personal startpage and homelab portal that opens in 0 ms",
   "chrome_url_overrides": {
     "newtab": "index.html"

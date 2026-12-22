@@ -86,6 +86,7 @@ type StaticAppConfig struct {
 	Group        string                       `yaml:"group"` // alias for category
 	Description  string                       `yaml:"description"`
 	URL          string                       `yaml:"url"`
+	SearchURL    string                       `yaml:"searchUrl,omitempty"`
 	Icon         string                       `yaml:"icon"`
 	Bang         string                       `yaml:"bang"`
 	Dock         string                       `yaml:"dock"`   // "include" | "exclude" | "auto"

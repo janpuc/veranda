@@ -35,6 +35,7 @@ import {
   filterApps,
   filterScenes,
   findBangByTrigger,
+  isSearchableBang,
   parseBang,
   parseDirectURL,
   rankHistory,
@@ -92,6 +93,7 @@ let localWallpapers: WallpaperItem[] = [];
 let sessionProfile: string | null = null;
 let profileMenuOpen = false;
 let activeSheet: "apps" | "notes" | "settings" | "weather" | null = null;
+let settingsTab: "wallpaper" | "clock" | "dock" | "bangs" | "sync" = "wallpaper";
 let appsEditMode = false;
 let appsFilterQuery = "";
 let editingAppId: string | null = null;
@@ -118,6 +120,7 @@ interface Suggestion {
   title: string;
   subtitle?: string;
   badge?: string;
+  badgeSearchable?: boolean;
   iconUrl?: string;
   faviconForUrl?: string;
   glyph?: string;
@@ -860,11 +863,10 @@ function setActiveChip(chip: ActiveChip): void {
 
   switch (chip.kind) {
     case "bang": {
-      elActiveChipLabel.textContent = chip.bang.name;
-      elCmdInput.placeholder = chip.bang.urlTemplate.includes("{query}")
-        ? `Search ${chip.bang.name}`
-        : `Press Enter to open ${chip.bang.name}`;
-      const iconSrc = chip.bang.iconUrl || faviconUrlFor(chip.bang.urlTemplate.replace("{query}", ""), state.apps || []);
+      elActiveChipLabel.textContent = `Search ${chip.bang.name}`;
+      elCmdInput.placeholder = `Query for ${chip.bang.name}`;
+      const iconSrc =
+        chip.bang.iconUrl || faviconUrlFor((chip.bang.openUrl || chip.bang.urlTemplate).replace("{query}", ""), state.apps || []);
       if (iconSrc) {
         elActiveChipIcon.classList.remove("hidden");
         applyIconSrc(elActiveChipIcon, iconSrc, chip.bang.name);
@@ -1004,15 +1006,28 @@ function updateCommandUI(): void {
     for (const b of state.bangs || []) {
       const aliasHit = (b.aliases || []).some((al) => al.toLowerCase().startsWith(partial));
       if (!partial || b.trigger.startsWith(partial) || aliasHit || b.name.toLowerCase().includes(partial)) {
-        const host = hostOfUrl(b.urlTemplate);
-        const badgeText = b.aliases && b.aliases.length > 0 ? `!${b.trigger}` : `!${b.trigger}`;
+        const searchable = isSearchableBang(b);
+        // When user already typed a trailing query ("!foo bar"), only offer searchable bangs
+        if (hasSpace && !searchable) continue;
+        const targetSample = b.openUrl || b.urlTemplate.replace("{query}", "");
+        const host = hostOfUrl(targetSample);
         items.push({
-          title: b.name,
-          subtitle: host || b.urlTemplate,
-          badge: badgeText,
+          title: searchable ? b.name : `Open ${b.name}`,
+          subtitle: searchable ? `Search on ${host || b.urlTemplate}` : host || b.urlTemplate,
+          badge: searchable ? `!${b.trigger} · Search` : `!${b.trigger} · Open`,
+          badgeSearchable: searchable,
           iconUrl: b.iconUrl,
-          faviconForUrl: b.iconUrl ? undefined : b.urlTemplate.replace("{query}", ""),
+          faviconForUrl: b.iconUrl ? undefined : targetSample,
           run: () => {
+            if (!searchable) {
+              openDestination({
+                url: buildBangURL(b, ""),
+                appId: b.appId,
+                title: b.name,
+                iconUrl: b.iconUrl,
+              });
+              return;
+            }
             elCmdInput.value = afterText;
             setActiveChip({ kind: "bang", bang: b });
             elCmdInput.focus();
@@ -1024,7 +1039,25 @@ function updateCommandUI(): void {
     }
 
     if (hasSpace && items.length === 0) {
-      elCmdHint.textContent = "Unknown bang";
+      const exactOpen = findBangByTrigger(partial, state.bangs || []);
+      if (exactOpen && !isSearchableBang(exactOpen)) {
+        elCmdHint.textContent = "Open-only app";
+        items.push({
+          title: `Open ${exactOpen.name}`,
+          subtitle: `${exactOpen.name} does not support inline search`,
+          badge: "Open",
+          iconUrl: exactOpen.iconUrl,
+          run: () =>
+            openDestination({
+              url: buildBangURL(exactOpen, ""),
+              appId: exactOpen.appId,
+              title: exactOpen.name,
+              iconUrl: exactOpen.iconUrl,
+            }),
+        });
+      } else {
+        elCmdHint.textContent = "Unknown bang";
+      }
       items.push({
         title: `Search for "${trimmed}"`,
         subtitle: hostOfUrl(state.config.searchUrl),
@@ -1241,9 +1274,10 @@ function handleChippedSuggestions(trimmed: string): void {
     const targetUrl = buildBangURL(bang, trimmed);
     currentSuggestions = [
       {
-        title: trimmed ? `${bang.name}: ${trimmed}` : `Open ${bang.name}`,
+        title: trimmed ? `Search ${bang.name} for "${trimmed}"` : `Open ${bang.name}`,
         subtitle: hostOfUrl(targetUrl),
-        badge: "Enter",
+        badge: trimmed ? "Search" : "Open",
+        badgeSearchable: Boolean(trimmed),
         iconUrl: bang.iconUrl,
         faviconForUrl: bang.iconUrl ? undefined : targetUrl,
         run: () =>
@@ -1312,7 +1346,7 @@ function renderSuggestions(): void {
 
     if (item.badge) {
       const badge = document.createElement("span");
-      badge.className = "suggestion-badge";
+      badge.className = item.badgeSearchable ? "suggestion-badge searchable" : "suggestion-badge";
       badge.textContent = item.badge;
       btn.append(badge);
     }
@@ -1526,12 +1560,16 @@ function openSheet(kind: "apps" | "notes" | "settings" | "weather"): void {
 
   activeSheet = kind;
   elSheetHeaderActions.innerHTML = "";
+  elSheet.classList.toggle("sheet-settings", kind === "settings");
   elSheetBackdrop.classList.remove("hidden");
   elSheet.classList.remove("hidden");
   if (kind === "apps") renderAppsSheet();
   if (kind === "notes") void renderNotesSheet();
   if (kind === "weather") renderWeatherSheet();
-  if (kind === "settings") void renderSettingsSheet();
+  if (kind === "settings") {
+    settingsTab = isExtensionContext() && !loadExtensionConfig().serverUrl ? "sync" : settingsTab;
+    void renderSettingsSheet();
+  }
 }
 
 function closeSheet(): void {
@@ -1539,6 +1577,7 @@ function closeSheet(): void {
   appsEditMode = false;
   appsFilterQuery = "";
   editingAppId = null;
+  elSheet.classList.remove("sheet-settings");
   elSheetBackdrop.classList.add("hidden");
   elSheet.classList.add("hidden");
   elSheetHeaderActions.innerHTML = "";
@@ -2038,413 +2077,620 @@ async function renderNotesSheet(): Promise<void> {
   await refreshNotes();
 }
 
+const SETTINGS_ICONS: Record<string, string> = {
+  wallpaper: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-4.5-4.5L7 20"/></svg>`,
+  clock: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>`,
+  dock: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 16h10"/></svg>`,
+  bangs: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8Z"/></svg>`,
+  sync: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l2-2a5 5 0 0 0-7.07-7.07l-1.15 1.15"/><path d="M14 11a5 5 0 0 0-7.54-.54l-2 2a5 5 0 0 0 7.07 7.07l1.15-1.15"/></svg>`,
+};
+
+function makePaneHeader(title: string, desc: string): HTMLElement {
+  const head = document.createElement("div");
+  head.className = "settings-pane-head";
+  const h = document.createElement("h3");
+  h.className = "settings-pane-title";
+  h.textContent = title;
+  const p = document.createElement("p");
+  p.className = "settings-pane-desc";
+  p.textContent = desc;
+  head.append(h, p);
+  return head;
+}
+
+function makeSettingsCard(rows: HTMLElement[]): HTMLElement {
+  const card = document.createElement("div");
+  card.className = "settings-card";
+  for (const r of rows) card.append(r);
+  return card;
+}
+
 async function renderSettingsSheet(): Promise<void> {
   elSheetTitle.textContent = "Settings";
   elSheetHeaderActions.innerHTML = "";
   elSheetBody.innerHTML = "";
 
-  // 0. Extension Sync, Default Profile & Browser History
-  if (isExtensionContext()) {
-    const extCfg = loadExtensionConfig();
-    const extBlock = document.createElement("div");
-    extBlock.className = "settings-block";
-    const extLabel = document.createElement("div");
-    extLabel.className = "settings-label";
-    extLabel.textContent = "Browser extension";
+  const layout = document.createElement("div");
+  layout.className = "settings-layout";
 
-    const srvIn = document.createElement("input");
-    srvIn.className = "text-input";
-    srvIn.placeholder = "https://veranda.example.com";
-    srvIn.value = extCfg.serverUrl;
+  const nav = document.createElement("nav");
+  nav.className = "settings-nav";
+  nav.setAttribute("aria-label", "Settings sections");
 
-    const tokIn = document.createElement("input");
-    tokIn.className = "text-input";
-    tokIn.type = "password";
-    tokIn.placeholder = "Personal API token";
-    tokIn.value = extCfg.token;
+  const tabs: Array<{ id: typeof settingsTab; label: string }> = [
+    { id: "wallpaper", label: "Wallpaper" },
+    { id: "clock", label: "Clock" },
+    { id: "dock", label: "Dock" },
+    { id: "bangs", label: "Bangs" },
+    { id: "sync", label: isExtensionContext() ? "Extension" : "Sync & Account" },
+  ];
 
-    const saveExtBtn = document.createElement("button");
-    saveExtBtn.type = "button";
-    saveExtBtn.className = "btn";
-    saveExtBtn.textContent = "Save and sync";
-    saveExtBtn.addEventListener("click", async () => {
-      saveExtensionConfig({
-        ...loadExtensionConfig(),
-        serverUrl: srvIn.value,
-        token: tokIn.value,
-      });
-      await syncFromServer();
-      showToast("Sync configuration saved");
-    });
-
-    const row = document.createElement("div");
-    row.className = "field-row";
-    row.append(srvIn, tokIn, saveExtBtn);
-
-    // Default profile for this browser/session
-    const profRow = document.createElement("div");
-    profRow.className = "toggle-row";
-    const profLbl = document.createElement("span");
-    profLbl.textContent = "Default profile for this browser";
-    const profSel = document.createElement("select");
-    profSel.className = "mini-select";
-    const autoOpt = document.createElement("option");
-    autoOpt.value = "auto";
-    autoOpt.textContent = "Auto (schedule or synced)";
-    autoOpt.selected = !extCfg.defaultProfile || extCfg.defaultProfile === "auto";
-    profSel.append(autoOpt);
-    for (const p of availableProfiles()) {
-      const opt = document.createElement("option");
-      opt.value = p.id;
-      opt.textContent = p.name;
-      opt.selected = extCfg.defaultProfile === p.id;
-      profSel.append(opt);
-    }
-    profSel.addEventListener("change", () => {
-      saveExtensionConfig({ ...loadExtensionConfig(), defaultProfile: profSel.value });
-      sessionProfile = profSel.value === "auto" ? null : profSel.value;
-      renderProfileSwitcher();
-      renderDock();
-      showToast("Default browser profile updated");
-    });
-    profRow.append(profLbl, profSel);
-
-    const hasPerm = await hasBrowserHistoryPermission();
-    const histToggle = makeToggle(
-      "Autocomplete browser history and bookmarks",
-      Boolean(extCfg.browserHistoryEnabled && hasPerm),
-      async (v) => {
-        if (v) {
-          const granted = await requestBrowserHistoryPermission();
-          if (!granted) {
-            showToast("Browser history permission was not granted");
-            void renderSettingsSheet();
-            return;
-          }
-        }
-        saveExtensionConfig({ ...loadExtensionConfig(), browserHistoryEnabled: v });
-        showToast(v ? "Browser history autocomplete enabled" : "Browser history autocomplete disabled");
-      }
-    );
-
-    extBlock.append(extLabel, row, profRow, histToggle);
-    elSheetBody.append(extBlock);
-  }
-
-  // 1. Wallpapers
-  const wallBlock = document.createElement("div");
-  wallBlock.className = "settings-block";
-  const wallLabel = document.createElement("div");
-  wallLabel.className = "settings-label";
-  wallLabel.textContent = "Wallpaper";
-  const wallGrid = document.createElement("div");
-  wallGrid.className = "wall-grid";
-
-  for (const wall of allWallpapers()) {
+  for (const t of tabs) {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = wall.id === state.prefs.wallpaperId ? "wall-card selected" : "wall-card";
-    const img = document.createElement("img");
-    img.alt = wall.name;
-    if (wall.source === "immich" || wall.source === "folder") {
-      void resolveProtectedImageUrl(wall.bgUrl).then((src) => {
-        if (src) img.src = src;
-      });
-    } else {
-      img.src = wall.bgUrl;
-    }
-    const label = document.createElement("span");
-    label.className = "wall-card-name";
-    label.textContent = wall.name;
-    btn.append(img, label);
+    btn.className = settingsTab === t.id ? "settings-nav-btn active" : "settings-nav-btn";
+    btn.innerHTML = `${SETTINGS_ICONS[t.id]}<span></span>`;
+    (btn.lastElementChild as HTMLElement).textContent = t.label;
     btn.addEventListener("click", () => {
-      updatePrefs({ wallpaperId: wall.id });
-      void renderWallpaper();
+      settingsTab = t.id;
       void renderSettingsSheet();
     });
-    wallGrid.append(btn);
+    nav.append(btn);
   }
 
-  const uploadRow = document.createElement("div");
-  uploadRow.className = "field-row";
-  const fileInput = document.createElement("input");
-  fileInput.type = "file";
-  fileInput.accept = "image/*";
-  fileInput.className = "hidden";
-  const uploadBtn = document.createElement("button");
-  uploadBtn.type = "button";
-  uploadBtn.className = "btn";
-  uploadBtn.textContent = "Upload custom wallpaper";
-  uploadBtn.addEventListener("click", () => fileInput.click());
-  fileInput.addEventListener("change", async () => {
-    const file = fileInput.files?.[0];
-    if (!file) return;
-    const { tone, themeColor } = await analyzeImageTone(file);
-    const id = `local:${Date.now()}`;
-    await saveLocalWallpaper({
-      id,
-      name: file.name.replace(/\.[^.]+$/, "").slice(0, 24) || "Custom",
-      blob: file,
-      tone,
-      themeColor,
-      createdAt: Date.now(),
-    });
-    localWallpapers = await listLocalWallpapers();
-    updatePrefs({ wallpaperId: id });
-    void renderWallpaper();
-    void renderSettingsSheet();
-    showToast("Wallpaper saved locally");
-  });
-  uploadRow.append(uploadBtn, fileInput);
+  const pane = document.createElement("div");
+  pane.className = "settings-pane";
 
-  if (state.prefs.wallpaperId.startsWith("local:")) {
-    const delBtn = document.createElement("button");
-    delBtn.type = "button";
-    delBtn.className = "btn";
-    delBtn.textContent = "Remove current custom";
-    delBtn.addEventListener("click", async () => {
-      await deleteLocalWallpaper(state.prefs.wallpaperId);
-      localWallpapers = await listLocalWallpapers();
-      updatePrefs({ wallpaperId: "alpine-dusk" });
-      void renderWallpaper();
-      void renderSettingsSheet();
-    });
-    uploadRow.append(delBtn);
-  }
+  if (settingsTab === "wallpaper") {
+    pane.append(makePaneHeader("Wallpaper & Atmosphere", "Choose a curated depth scene or upload your own background."));
 
-  wallBlock.append(wallLabel, wallGrid, uploadRow);
-  elSheetBody.append(wallBlock);
+    const wallGrid = document.createElement("div");
+    wallGrid.className = "wall-grid";
 
-  // 2. Clock & Depth Controls
-  const displayBlock = document.createElement("div");
-  displayBlock.className = "settings-block";
-  const displayLabel = document.createElement("div");
-  displayLabel.className = "settings-label";
-  displayLabel.textContent = "Clock and depth";
-
-  displayBlock.append(
-    displayLabel,
-    makeSegmented<ClockStyle>(
-      "Clock font",
-      state.prefs.clockStyle || "oswald",
-      [
-        { id: "oswald", label: "Condensed" },
-        { id: "editorial", label: "Editorial" },
-        { id: "minimal", label: "Minimal" },
-      ],
-      (val) => {
-        updatePrefs({ clockStyle: val });
-        renderClockAndDate();
-        void renderSettingsSheet();
+    for (const wall of allWallpapers()) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      const isSelected = wall.id === state.prefs.wallpaperId;
+      btn.className = isSelected ? "wall-card selected" : "wall-card";
+      const img = document.createElement("img");
+      img.alt = wall.name;
+      if (wall.source === "immich" || wall.source === "folder") {
+        void resolveProtectedImageUrl(wall.bgUrl).then((src) => {
+          if (src) img.src = src;
+        });
+      } else {
+        img.src = wall.bgUrl;
       }
-    ),
-    makeSegmented<ToneOverride>(
-      "Contrast tone",
-      state.prefs.toneOverride || "auto",
-      [
-        { id: "auto", label: "Auto" },
-        { id: "dark", label: "Dark" },
-        { id: "light", label: "Light" },
-      ],
-      (val) => {
-        updatePrefs({ toneOverride: val });
+      btn.append(img);
+
+      if (wall.fgUrl) {
+        const depthBadge = document.createElement("span");
+        depthBadge.className = "wall-card-badge";
+        depthBadge.textContent = "Depth";
+        btn.append(depthBadge);
+      }
+      if (isSelected) {
+        const check = document.createElement("span");
+        check.className = "wall-card-check";
+        check.textContent = "✓";
+        btn.append(check);
+      }
+
+      const label = document.createElement("span");
+      label.className = "wall-card-name";
+      label.textContent = wall.name;
+      btn.append(label);
+      btn.addEventListener("click", () => {
+        updatePrefs({ wallpaperId: wall.id });
         void renderWallpaper();
         void renderSettingsSheet();
-      }
-    ),
-    makeToggle("Depth effect (tuck behind landscape)", state.prefs.clockDepth !== false, (v) => {
-      updatePrefs({ clockDepth: v });
+      });
+      wallGrid.append(btn);
+    }
+
+    const uploadRow = document.createElement("div");
+    uploadRow.className = "field-row";
+    const fileInput = document.createElement("input");
+    fileInput.type = "file";
+    fileInput.accept = "image/*";
+    fileInput.className = "hidden";
+    const uploadBtn = document.createElement("button");
+    uploadBtn.type = "button";
+    uploadBtn.className = "btn";
+    uploadBtn.textContent = "Upload custom wallpaper";
+    uploadBtn.addEventListener("click", () => fileInput.click());
+    fileInput.addEventListener("change", async () => {
+      const file = fileInput.files?.[0];
+      if (!file) return;
+      const { tone, themeColor } = await analyzeImageTone(file);
+      const id = `local:${Date.now()}`;
+      await saveLocalWallpaper({
+        id,
+        name: file.name.replace(/\.[^.]+$/, "").slice(0, 24) || "Custom",
+        blob: file,
+        tone,
+        themeColor,
+        createdAt: Date.now(),
+      });
+      localWallpapers = await listLocalWallpapers();
+      updatePrefs({ wallpaperId: id });
       void renderWallpaper();
-    }),
-    makeToggle("Clock atmospheric fade", state.prefs.clockFade !== false, (v) => {
-      updatePrefs({ clockFade: v });
-      void renderWallpaper();
-    }),
-    makeSlider("Clock vertical position", state.prefs.clockOffset || 0, -10, 10, 1, (v) => `${v > 0 ? "+" : ""}${v}`, (v) => {
-      updatePrefs({ clockOffset: v });
-      layoutClockToScene();
-    }),
-    makeSlider("Clock size", state.prefs.clockScale || 100, 75, 125, 5, (v) => `${v}%`, (v) => {
-      updatePrefs({ clockScale: v });
-      layoutClockToScene();
-    }),
-    makeToggle("24-hour clock", state.prefs.clock24h, (v) => {
-      updatePrefs({ clock24h: v });
-      renderClockAndDate();
-    }),
-    makeToggle("Show clock", state.prefs.clockVisible, (v) => {
-      updatePrefs({ clockVisible: v });
-      renderClockAndDate();
-    }),
-    makeToggle("Automatic late-night dim", state.prefs.autoNightDim, (v) => {
-      updatePrefs({ autoNightDim: v });
-      void renderWallpaper();
-    })
-  );
-  elSheetBody.append(displayBlock);
+      void renderSettingsSheet();
+      showToast("Wallpaper saved locally");
+    });
+    uploadRow.append(uploadBtn, fileInput);
 
-  // 3. Dock Rules
-  const dockBlock = document.createElement("div");
-  dockBlock.className = "settings-block";
-  const dockLabel = document.createElement("div");
-  dockLabel.className = "settings-label";
-  dockLabel.textContent = "Dock";
-  const { maxPinned, recentCount } = effectiveDockLimits();
-  dockBlock.append(
-    dockLabel,
-    makeSlider("Max pinned apps", maxPinned, 4, 14, 1, (v) => String(v), (v) => {
-      updatePrefs({ dockMaxPinned: v });
-      renderDock();
-    }),
-    makeSlider("Recent apps after divider", recentCount, 0, 6, 1, (v) => String(v), (v) => {
-      updatePrefs({ dockRecentCount: v });
-      renderDock();
-    })
-  );
-  elSheetBody.append(dockBlock);
+    if (state.prefs.wallpaperId.startsWith("local:")) {
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn";
+      delBtn.textContent = "Remove custom";
+      delBtn.addEventListener("click", async () => {
+        await deleteLocalWallpaper(state.prefs.wallpaperId);
+        localWallpapers = await listLocalWallpapers();
+        updatePrefs({ wallpaperId: "alpine-dusk" });
+        void renderWallpaper();
+        void renderSettingsSheet();
+      });
+      uploadRow.append(delBtn);
+    }
 
-  // 4. Custom Bangs
-  const bangBlock = document.createElement("div");
-  bangBlock.className = "settings-block";
-  const bangLabel = document.createElement("div");
-  bangLabel.className = "settings-label";
-  bangLabel.textContent = "Custom bangs";
+    const toneCard = makeSettingsCard([
+      makeSegmented<ToneOverride>(
+        "Contrast tone",
+        state.prefs.toneOverride || "auto",
+        [
+          { id: "auto", label: "Auto" },
+          { id: "dark", label: "Dark" },
+          { id: "light", label: "Light" },
+        ],
+        (val) => {
+          updatePrefs({ toneOverride: val });
+          void renderWallpaper();
+          void renderSettingsSheet();
+        },
+        "Automatically matches light and dark wallpapers"
+      ),
+      makeToggle(
+        "Late-night dim",
+        state.prefs.autoNightDim,
+        (v) => {
+          updatePrefs({ autoNightDim: v });
+          void renderWallpaper();
+        },
+        "Softens wallpaper brightness after nightfall"
+      ),
+    ]);
 
-  const trigIn = document.createElement("input");
-  trigIn.className = "text-input";
-  trigIn.placeholder = "Trigger (e.g. d)";
-  const nameIn = document.createElement("input");
-  nameIn.className = "text-input";
-  nameIn.placeholder = "Name (e.g. Docs)";
-  const urlIn = document.createElement("input");
-  urlIn.className = "text-input";
-  urlIn.placeholder = "https://example.com/?q={query}";
-  const addBangBtn = document.createElement("button");
-  addBangBtn.type = "button";
-  addBangBtn.className = "btn";
-  addBangBtn.textContent = "Add";
-  addBangBtn.addEventListener("click", () => {
-    const trigger = trigIn.value.trim().replace(/^!/, "").toLowerCase();
-    const name = nameIn.value.trim() || trigger;
-    const urlTemplate = urlIn.value.trim();
-    if (!trigger || !urlTemplate) return;
-    const next = [...(state.prefs.customBangs || []).filter((b) => b.trigger !== trigger), { trigger, name, urlTemplate }];
-    updatePrefs({ customBangs: next });
-    state.bangs = [...state.bangs.filter((b) => b.trigger !== trigger), { trigger, name, urlTemplate, source: "custom" }];
-    void renderSettingsSheet();
-  });
+    pane.append(wallGrid, uploadRow, toneCard);
+  } else if (settingsTab === "clock") {
+    pane.append(makePaneHeader("Clock & Depth", "Tune typography, skyline tucking, size, and format."));
 
-  const bangRow = document.createElement("div");
-  bangRow.className = "field-row";
-  bangRow.append(trigIn, nameIn, urlIn, addBangBtn);
-  bangBlock.append(bangLabel, bangRow);
+    const styleCard = makeSettingsCard([
+      makeToggle("Show clock", state.prefs.clockVisible, (v) => {
+        updatePrefs({ clockVisible: v });
+        renderClockAndDate();
+      }),
+      makeSegmented<ClockStyle>(
+        "Clock font",
+        state.prefs.clockStyle || "oswald",
+        [
+          { id: "oswald", label: "Condensed" },
+          { id: "editorial", label: "Editorial" },
+          { id: "minimal", label: "Minimal" },
+        ],
+        (val) => {
+          updatePrefs({ clockStyle: val });
+          renderClockAndDate();
+          void renderSettingsSheet();
+        }
+      ),
+      makeToggle("24-hour time", state.prefs.clock24h, (v) => {
+        updatePrefs({ clock24h: v });
+        renderClockAndDate();
+      }),
+    ]);
 
-  for (const cb of state.prefs.customBangs || []) {
-    const item = document.createElement("div");
-    item.className = "list-item";
-    const span = document.createElement("span");
-    span.textContent = `!${cb.trigger}  ${cb.name}  ${cb.urlTemplate}`;
-    const rm = document.createElement("button");
-    rm.type = "button";
-    rm.className = "btn";
-    rm.textContent = "Remove";
-    rm.addEventListener("click", () => {
-      const next = (state.prefs.customBangs || []).filter((b) => b.trigger !== cb.trigger);
+    const depthCard = makeSettingsCard([
+      makeToggle(
+        "Depth cutout",
+        state.prefs.clockDepth !== false,
+        (v) => {
+          updatePrefs({ clockDepth: v });
+          void renderWallpaper();
+        },
+        "Tuck digits behind foreground mountains and trees"
+      ),
+      makeToggle(
+        "Atmospheric fade",
+        state.prefs.clockFade !== false,
+        (v) => {
+          updatePrefs({ clockFade: v });
+          void renderWallpaper();
+        },
+        "Subtle vertical glass gradient across digits"
+      ),
+      makeSlider("Vertical tuck", state.prefs.clockOffset || 0, -10, 10, 1, (v) => `${v > 0 ? "+" : ""}${v}`, (v) => {
+        updatePrefs({ clockOffset: v });
+        layoutClockToScene();
+      }),
+      makeSlider("Clock size", state.prefs.clockScale || 100, 75, 125, 5, (v) => `${v}%`, (v) => {
+        updatePrefs({ clockScale: v });
+        layoutClockToScene();
+      }),
+    ]);
+
+    pane.append(styleCard, depthCard);
+  } else if (settingsTab === "dock") {
+    pane.append(makePaneHeader("Dock Layout", "Control how many pinned and recently opened apps appear on the dock."));
+    const { maxPinned, recentCount } = effectiveDockLimits();
+
+    const dockCard = makeSettingsCard([
+      makeSlider(
+        "Max pinned apps",
+        maxPinned,
+        4,
+        14,
+        1,
+        (v) => String(v),
+        (v) => {
+          updatePrefs({ dockMaxPinned: v });
+          renderDock();
+        },
+        "Apps with dock: include sorted by weight"
+      ),
+      makeSlider(
+        "Recent apps after divider",
+        recentCount,
+        0,
+        6,
+        1,
+        (v) => String(v),
+        (v) => {
+          updatePrefs({ dockRecentCount: v });
+          renderDock();
+        },
+        "Recently visited non-pinned apps shown after |"
+      ),
+    ]);
+
+    const tipCard = document.createElement("div");
+    tipCard.className = "settings-card";
+    const tipBody = document.createElement("div");
+    tipBody.className = "settings-card-body";
+    const tipText = document.createElement("span");
+    tipText.className = "row-sub";
+    tipText.textContent = "Tip: Open All Apps and click Edit in the header to pin, hide, or change weight and category for any app.";
+    tipBody.append(tipText);
+    tipCard.append(tipBody);
+
+    pane.append(dockCard, tipCard);
+  } else if (settingsTab === "bangs") {
+    pane.append(
+      makePaneHeader(
+        "Custom Bangs",
+        "Include {query} in the URL to make a searchable bang, or omit it for a quick open-only shortcut."
+      )
+    );
+
+    const addCard = document.createElement("div");
+    addCard.className = "settings-card";
+    const addBody = document.createElement("div");
+    addBody.className = "settings-card-body";
+
+    const trigIn = document.createElement("input");
+    trigIn.className = "text-input";
+    trigIn.placeholder = "Trigger (e.g. docs)";
+    const nameIn = document.createElement("input");
+    nameIn.className = "text-input";
+    nameIn.placeholder = "Name (e.g. Go Docs)";
+    const urlIn = document.createElement("input");
+    urlIn.className = "text-input";
+    urlIn.style.flex = "2 1 240px";
+    urlIn.placeholder = "https://pkg.go.dev/search?q={query}";
+    const addBangBtn = document.createElement("button");
+    addBangBtn.type = "button";
+    addBangBtn.className = "btn active";
+    addBangBtn.textContent = "Add bang";
+    addBangBtn.addEventListener("click", () => {
+      const trigger = trigIn.value.trim().replace(/^!/, "").toLowerCase();
+      const name = nameIn.value.trim() || trigger;
+      const urlTemplate = urlIn.value.trim();
+      if (!trigger || !urlTemplate) return;
+      const next = [...(state.prefs.customBangs || []).filter((b) => b.trigger !== trigger), { trigger, name, urlTemplate }];
       updatePrefs({ customBangs: next });
-      state.bangs = state.bangs.filter((b) => !(b.source === "custom" && b.trigger === cb.trigger));
+      state.bangs = [
+        ...state.bangs.filter((b) => b.trigger !== trigger),
+        { trigger, name, urlTemplate, searchable: urlTemplate.includes("{query}"), source: "custom" },
+      ];
       void renderSettingsSheet();
     });
-    item.append(span, rm);
-    bangBlock.append(item);
-  }
-  elSheetBody.append(bangBlock);
 
-  // 5. Personal API Tokens (on web)
-  if (!isExtensionContext()) {
-    const tokBlock = document.createElement("div");
-    tokBlock.className = "settings-block";
-    const tokLabel = document.createElement("div");
-    tokLabel.className = "settings-label";
-    tokLabel.textContent = "Browser extension tokens";
+    const row1 = document.createElement("div");
+    row1.className = "field-row";
+    row1.append(trigIn, nameIn);
+    const row2 = document.createElement("div");
+    row2.className = "field-row";
+    row2.append(urlIn, addBangBtn);
+    addBody.append(row1, row2);
+    addCard.append(addBody);
+    pane.append(addCard);
 
-    const nameInput = document.createElement("input");
-    nameInput.className = "text-input";
-    nameInput.placeholder = "Token name (e.g. Laptop)";
-    const genBtn = document.createElement("button");
-    genBtn.type = "button";
-    genBtn.className = "btn";
-    genBtn.textContent = "Create token";
-    const newTokContainer = document.createElement("div");
-    const listContainer = document.createElement("div");
-    listContainer.className = "settings-block";
+    if ((state.prefs.customBangs || []).length > 0) {
+      const listBlock = document.createElement("div");
+      listBlock.className = "settings-block";
+      const lbl = document.createElement("div");
+      lbl.className = "settings-label";
+      lbl.textContent = "Your custom bangs";
+      listBlock.append(lbl);
 
-    const refreshTokenList = async () => {
-      const tokens = await listTokens();
-      listContainer.innerHTML = "";
-      for (const t of tokens) {
-        const row = document.createElement("div");
-        row.className = "list-item";
-        const info = document.createElement("span");
-        info.textContent = `${t.name} (${t.prefix})`;
-        const rev = document.createElement("button");
-        rev.type = "button";
-        rev.className = "btn";
-        rev.textContent = "Revoke";
-        rev.addEventListener("click", async () => {
-          await deleteToken(t.id);
-          await refreshTokenList();
+      for (const cb of state.prefs.customBangs || []) {
+        const item = document.createElement("div");
+        item.className = "list-item";
+        const main = document.createElement("div");
+        main.className = "list-item-main";
+        const tag = document.createElement("span");
+        tag.className = "bang-pill-tag";
+        tag.textContent = `!${cb.trigger}`;
+        const txt = document.createElement("div");
+        txt.className = "list-item-text";
+        const strong = document.createElement("strong");
+        strong.textContent = `${cb.name} · ${cb.urlTemplate.includes("{query}") ? "Search" : "Open"}`;
+        const sub = document.createElement("span");
+        sub.textContent = cb.urlTemplate;
+        txt.append(strong, sub);
+        main.append(tag, txt);
+
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "btn";
+        rm.textContent = "Remove";
+        rm.addEventListener("click", () => {
+          const next = (state.prefs.customBangs || []).filter((b) => b.trigger !== cb.trigger);
+          updatePrefs({ customBangs: next });
+          state.bangs = state.bangs.filter((b) => !(b.source === "custom" && b.trigger === cb.trigger));
+          void renderSettingsSheet();
         });
-        row.append(info, rev);
-        listContainer.append(row);
+        item.append(main, rm);
+        listBlock.append(item);
       }
-    };
+      pane.append(listBlock);
+    }
+  } else if (settingsTab === "sync") {
+    if (isExtensionContext()) {
+      pane.append(makePaneHeader("Browser Extension", "Connect this browser to your Veranda server for background sync."));
+      const extCfg = loadExtensionConfig();
 
-    genBtn.addEventListener("click", async () => {
-      const res = await createToken(nameInput.value.trim() || "Browser Extension");
-      if (!res) {
-        showToast("Could not create token");
-        return;
-      }
-      nameInput.value = "";
-      newTokContainer.innerHTML = "";
-      const box = document.createElement("div");
-      box.className = "token-box";
-      box.textContent = `Copy now (shown once): ${res.plaintext}`;
-      newTokContainer.append(box);
-      await refreshTokenList();
-    });
+      const connCard = document.createElement("div");
+      connCard.className = "settings-card";
+      const connBody = document.createElement("div");
+      connBody.className = "settings-card-body";
 
-    const row = document.createElement("div");
-    row.className = "field-row";
-    row.append(nameInput, genBtn);
-    tokBlock.append(tokLabel, row, newTokContainer, listContainer);
-    elSheetBody.append(tokBlock);
-    void refreshTokenList();
+      const srvIn = document.createElement("input");
+      srvIn.className = "text-input";
+      srvIn.placeholder = "https://veranda.example.com";
+      srvIn.value = extCfg.serverUrl;
 
-    if (state.config.authMode === "oidc" && state.user.authenticated) {
-      const outBtn = document.createElement("button");
-      outBtn.type = "button";
-      outBtn.className = "btn";
-      outBtn.textContent = `Sign out (${state.user.name || state.user.email || "user"})`;
-      outBtn.addEventListener("click", async () => {
-        await logout();
-        window.location.reload();
+      const tokIn = document.createElement("input");
+      tokIn.className = "text-input";
+      tokIn.type = "password";
+      tokIn.placeholder = "Personal API token";
+      tokIn.value = extCfg.token;
+
+      const saveExtBtn = document.createElement("button");
+      saveExtBtn.type = "button";
+      saveExtBtn.className = "btn active";
+      saveExtBtn.textContent = "Save and sync";
+      saveExtBtn.addEventListener("click", async () => {
+        saveExtensionConfig({
+          ...loadExtensionConfig(),
+          serverUrl: srvIn.value,
+          token: tokIn.value,
+        });
+        await syncFromServer();
+        showToast("Sync configuration saved");
       });
-      elSheetBody.append(outBtn);
+
+      const row = document.createElement("div");
+      row.className = "field-row";
+      row.append(srvIn, tokIn, saveExtBtn);
+      connBody.append(row);
+      connCard.append(connBody);
+
+      const profRow = document.createElement("div");
+      profRow.className = "toggle-row";
+      const profMeta = document.createElement("div");
+      profMeta.className = "row-meta";
+      const profTitle = document.createElement("span");
+      profTitle.className = "row-title";
+      profTitle.textContent = "Default profile for this browser";
+      const profSub = document.createElement("span");
+      profSub.className = "row-sub";
+      profSub.textContent = "Pin a profile on this device without affecting other devices";
+      profMeta.append(profTitle, profSub);
+
+      const profSel = document.createElement("select");
+      profSel.className = "mini-select";
+      const autoOpt = document.createElement("option");
+      autoOpt.value = "auto";
+      autoOpt.textContent = "Auto (schedule or synced)";
+      autoOpt.selected = !extCfg.defaultProfile || extCfg.defaultProfile === "auto";
+      profSel.append(autoOpt);
+      for (const p of availableProfiles()) {
+        const opt = document.createElement("option");
+        opt.value = p.id;
+        opt.textContent = p.name;
+        opt.selected = extCfg.defaultProfile === p.id;
+        profSel.append(opt);
+      }
+      profSel.addEventListener("change", () => {
+        saveExtensionConfig({ ...loadExtensionConfig(), defaultProfile: profSel.value });
+        sessionProfile = profSel.value === "auto" ? null : profSel.value;
+        renderProfileSwitcher();
+        renderDock();
+        showToast("Default browser profile updated");
+      });
+      profRow.append(profMeta, profSel);
+
+      const hasPerm = await hasBrowserHistoryPermission();
+      const histToggle = makeToggle(
+        "Browser history and bookmarks",
+        Boolean(extCfg.browserHistoryEnabled && hasPerm),
+        async (v) => {
+          if (v) {
+            const granted = await requestBrowserHistoryPermission();
+            if (!granted) {
+              showToast("Browser history permission was not granted");
+              void renderSettingsSheet();
+              return;
+            }
+          }
+          saveExtensionConfig({ ...loadExtensionConfig(), browserHistoryEnabled: v });
+          showToast(v ? "Browser history autocomplete enabled" : "Browser history autocomplete disabled");
+        },
+        "Suggest previously visited sites with local favicons"
+      );
+
+      pane.append(connCard, makeSettingsCard([profRow, histToggle]));
+    } else {
+      pane.append(
+        makePaneHeader(
+          "Sync & Account",
+          "Create Personal API tokens for the 0 ms browser extension or address-bar search."
+        )
+      );
+
+      const tokCard = document.createElement("div");
+      tokCard.className = "settings-card";
+      const tokBody = document.createElement("div");
+      tokBody.className = "settings-card-body";
+
+      const nameInput = document.createElement("input");
+      nameInput.className = "text-input";
+      nameInput.placeholder = "Token name (e.g. Work MacBook)";
+      const genBtn = document.createElement("button");
+      genBtn.type = "button";
+      genBtn.className = "btn active";
+      genBtn.textContent = "Create token";
+      const newTokContainer = document.createElement("div");
+      const listContainer = document.createElement("div");
+      listContainer.className = "settings-block";
+
+      const refreshTokenList = async () => {
+        const tokens = await listTokens();
+        listContainer.innerHTML = "";
+        for (const t of tokens) {
+          const row = document.createElement("div");
+          row.className = "list-item";
+          const main = document.createElement("div");
+          main.className = "list-item-text";
+          const strong = document.createElement("strong");
+          strong.textContent = t.name;
+          const sub = document.createElement("span");
+          sub.textContent = `Prefix ${t.prefix}`;
+          main.append(strong, sub);
+
+          const rev = document.createElement("button");
+          rev.type = "button";
+          rev.className = "btn";
+          rev.textContent = "Revoke";
+          rev.addEventListener("click", async () => {
+            await deleteToken(t.id);
+            await refreshTokenList();
+          });
+          row.append(main, rev);
+          listContainer.append(row);
+        }
+      };
+
+      genBtn.addEventListener("click", async () => {
+        const res = await createToken(nameInput.value.trim() || "Browser Extension");
+        if (!res) {
+          showToast("Could not create token");
+          return;
+        }
+        nameInput.value = "";
+        newTokContainer.innerHTML = "";
+        const box = document.createElement("div");
+        box.className = "token-box";
+        box.style.display = "flex";
+        box.style.alignItems = "center";
+        box.style.justifyContent = "space-between";
+        box.style.gap = "10px";
+        const codeSpan = document.createElement("span");
+        codeSpan.textContent = res.plaintext;
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button";
+        copyBtn.className = "btn";
+        copyBtn.textContent = "Copy";
+        copyBtn.addEventListener("click", () => {
+          void navigator.clipboard?.writeText(res.plaintext);
+          showToast("Token copied");
+        });
+        box.append(codeSpan, copyBtn);
+        newTokContainer.append(box);
+        await refreshTokenList();
+      });
+
+      const row = document.createElement("div");
+      row.className = "field-row";
+      row.append(nameInput, genBtn);
+      tokBody.append(row, newTokContainer);
+      tokCard.append(tokBody);
+      pane.append(tokCard, listContainer);
+      void refreshTokenList();
+
+      if (state.config.authMode === "oidc" && state.user.authenticated) {
+        const accRow = document.createElement("div");
+        accRow.className = "toggle-row";
+        const meta = document.createElement("div");
+        meta.className = "row-meta";
+        const title = document.createElement("span");
+        title.className = "row-title";
+        title.textContent = state.user.name || "Signed in";
+        const sub = document.createElement("span");
+        sub.className = "row-sub";
+        sub.textContent = state.user.email || "OIDC session active";
+        meta.append(title, sub);
+        const outBtn = document.createElement("button");
+        outBtn.type = "button";
+        outBtn.className = "btn";
+        outBtn.textContent = "Sign out";
+        outBtn.addEventListener("click", async () => {
+          await logout();
+          window.location.reload();
+        });
+        accRow.append(meta, outBtn);
+        pane.append(makeSettingsCard([accRow]));
+      }
     }
   }
+
+  layout.append(nav, pane);
+  elSheetBody.append(layout);
 }
 
 function makeSegmented<T extends string>(
   label: string,
   current: T,
   options: Array<{ id: T; label: string }>,
-  onChange: (val: T) => void
+  onChange: (val: T) => void,
+  subtitle?: string
 ): HTMLElement {
   const row = document.createElement("div");
   row.className = "toggle-row";
+  const meta = document.createElement("div");
+  meta.className = "row-meta";
   const text = document.createElement("span");
+  text.className = "row-title";
   text.textContent = label;
+  meta.append(text);
+  if (subtitle) {
+    const sub = document.createElement("span");
+    sub.className = "row-sub";
+    sub.textContent = subtitle;
+    meta.append(sub);
+  }
   const seg = document.createElement("div");
   seg.className = "segmented";
   for (const opt of options) {
@@ -2455,7 +2701,7 @@ function makeSegmented<T extends string>(
     b.addEventListener("click", () => onChange(opt.id));
     seg.append(b);
   }
-  row.append(text, seg);
+  row.append(meta, seg);
   return row;
 }
 
@@ -2466,12 +2712,23 @@ function makeSlider(
   max: number,
   step: number,
   fmt: (v: number) => string,
-  onChange: (v: number) => void
+  onChange: (v: number) => void,
+  subtitle?: string
 ): HTMLElement {
   const row = document.createElement("div");
   row.className = "toggle-row";
+  const meta = document.createElement("div");
+  meta.className = "row-meta";
   const text = document.createElement("span");
+  text.className = "row-title";
   text.textContent = label;
+  meta.append(text);
+  if (subtitle) {
+    const sub = document.createElement("span");
+    sub.className = "row-sub";
+    sub.textContent = subtitle;
+    meta.append(sub);
+  }
   const wrap = document.createElement("div");
   wrap.className = "slider-wrap";
   const input = document.createElement("input");
@@ -2489,20 +2746,35 @@ function makeSlider(
     onChange(n);
   });
   wrap.append(input, valEl);
-  row.append(text, wrap);
+  row.append(meta, wrap);
   return row;
 }
 
-function makeToggle(label: string, checked: boolean, onChange: (v: boolean) => void): HTMLElement {
+function makeToggle(label: string, checked: boolean, onChange: (v: boolean) => void, subtitle?: string): HTMLElement {
   const row = document.createElement("label");
   row.className = "toggle-row";
+  const meta = document.createElement("div");
+  meta.className = "row-meta";
   const text = document.createElement("span");
+  text.className = "row-title";
   text.textContent = label;
+  meta.append(text);
+  if (subtitle) {
+    const sub = document.createElement("span");
+    sub.className = "row-sub";
+    sub.textContent = subtitle;
+    meta.append(sub);
+  }
+  const sw = document.createElement("span");
+  sw.className = "switch";
   const input = document.createElement("input");
   input.type = "checkbox";
   input.checked = checked;
   input.addEventListener("change", () => onChange(input.checked));
-  row.append(text, input);
+  const track = document.createElement("span");
+  track.className = "switch-track";
+  sw.append(input, track);
+  row.append(meta, sw);
   return row;
 }
 

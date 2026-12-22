@@ -25,6 +25,7 @@ type App struct {
 	Category     string                 `json:"category"`
 	Description  string                 `json:"description,omitempty"`
 	URL          string                 `json:"url"`
+	SearchURL    string                 `json:"searchUrl,omitempty"`
 	IconSpec     string                 `json:"-"`
 	IconURL      string                 `json:"iconUrl"`
 	Bang         string                 `json:"bang,omitempty"`
@@ -54,6 +55,8 @@ type Bang struct {
 	Aliases     []string `json:"aliases,omitempty"`
 	Name        string   `json:"name"`
 	URLTemplate string   `json:"urlTemplate"`
+	OpenURL     string   `json:"openUrl,omitempty"`
+	Searchable  bool     `json:"searchable"`
 	IconURL     string   `json:"iconUrl,omitempty"`
 	AppID       string   `json:"appId,omitempty"`
 	Source      string   `json:"source"` // "builtin" | "app" | "custom" | "config"

@@ -11,6 +11,7 @@
     <a href="https://github.com/janpuc/veranda/pkgs/container/veranda"><img src="https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-95bee6?style=flat-square&labelColor=131d2e" alt="Multi-arch Container" /></a>
     <a href="https://getveranda.dev/docs/"><img src="https://img.shields.io/badge/Helm-OCI%20Chart-95bee6?style=flat-square&labelColor=131d2e" alt="OCI Helm Chart" /></a>
     <a href="https://getveranda.dev"><img src="https://img.shields.io/badge/RAM-%3C25%20MB-95bee6?style=flat-square&labelColor=131d2e" alt="Under 25 MB RAM" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-95bee6?style=flat-square&labelColor=131d2e" alt="MIT License" /></a>
   </p>
   <p>
     <a href="https://getveranda.dev"><strong>Website</strong></a> ·

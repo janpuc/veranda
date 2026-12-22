@@ -92,9 +92,9 @@ export function setCachedETag(etag: string): void {
   }
 }
 
-export function saveBootHint(tone: Tone, themeColor: string): void {
+export function saveBootHint(tone: Tone, themeColor: string, clockStyle?: string): void {
   try {
-    localStorage.setItem(BOOT_KEY, JSON.stringify({ tone, themeColor }));
+    localStorage.setItem(BOOT_KEY, JSON.stringify({ tone, themeColor, clockStyle: clockStyle || "oswald" }));
   } catch {
     // Ignore
   }

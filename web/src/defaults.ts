@@ -65,6 +65,7 @@ export function defaultPrefs(): Prefs {
     autoNightDim: true,
     clock24h: true,
     clockVisible: true,
+    clockStyle: "oswald",
     pinnedIds: [],
     hiddenIds: [],
     customBangs: [],

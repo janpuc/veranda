@@ -96,12 +96,23 @@ func (c *Client) refreshBrief(ctx context.Context, weatherFn func() *integration
 	if w == nil {
 		return
 	}
+	hour := time.Now().Hour()
+	partOfDay := "day"
+	switch {
+	case hour < 5 || hour >= 21:
+		partOfDay = "night"
+	case hour < 12:
+		partOfDay = "morning"
+	case hour < 17:
+		partOfDay = "afternoon"
+	default:
+		partOfDay = "evening"
+	}
 	prompt := fmt.Sprintf(
-		"Write one calm, minimal status line (max 12 words) for a personal startpage. Current local time: %s. Weather: %dC, %s in %s. No greeting, no emojis, no semicolons, no em dashes.",
-		time.Now().Format("Mon 15:04"),
+		"Write one quiet, natural remark (max 9 words) about the current %s conditions (%dC, %s). Do NOT mention the clock time, temperature number, or city name because they are already displayed above. No greeting, no emojis, no semicolons, no em dashes.",
+		partOfDay,
 		w.TempC,
 		w.Condition,
-		w.Location,
 	)
 	text, err := c.completeOnce(ctx, "You write ultra-brief ambient status lines.", prompt, 48)
 	if err != nil {

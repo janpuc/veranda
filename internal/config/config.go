@@ -78,7 +78,7 @@ func Load() (*Config, error) {
 		LLMBaseURL:      strings.TrimRight(envStr("VERANDA_LLM_BASE_URL", ""), "/"),
 		LLMAPIKey:       envStr("VERANDA_LLM_API_KEY", ""),
 		LLMModel:        envStr("VERANDA_LLM_MODEL", "local/qwen3-1.7b"),
-		LLMAmbientBrief: envBool("VERANDA_LLM_AMBIENT_BRIEF", true),
+		LLMAmbientBrief: envBool("VERANDA_LLM_AMBIENT_BRIEF", false),
 
 		WeatherLat:      envStr("VERANDA_WEATHER_LAT", ""),
 		WeatherLon:      envStr("VERANDA_WEATHER_LON", ""),

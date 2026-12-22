@@ -1,12 +1,15 @@
 :root {
   --font-ui: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-display: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-clock: "Oswald", "Inter", sans-serif;
 
   --text-primary: rgba(246, 249, 252, 0.95);
   --text-secondary: rgba(226, 234, 242, 0.72);
   --text-muted: rgba(214, 224, 236, 0.52);
-  --clock-color: rgba(246, 249, 253, 0.9);
-  --clock-shadow: 0 12px 40px rgba(6, 11, 20, 0.34);
+  --clock-grad-top: rgba(255, 255, 255, 0.94);
+  --clock-grad-mid: rgba(228, 238, 249, 0.76);
+  --clock-grad-bot: rgba(196, 212, 232, 0.34);
+  --clock-drop: drop-shadow(0 16px 38px rgba(4, 9, 18, 0.44));
 
   --glass-bg: rgba(16, 24, 36, 0.44);
   --glass-bg-hover: rgba(22, 33, 49, 0.62);
@@ -30,8 +33,10 @@ html[data-tone="light"] {
   --text-primary: rgba(22, 31, 41, 0.92);
   --text-secondary: rgba(35, 48, 60, 0.72);
   --text-muted: rgba(45, 59, 72, 0.56);
-  --clock-color: rgba(30, 42, 54, 0.82);
-  --clock-shadow: 0 10px 30px rgba(255, 255, 255, 0.35);
+  --clock-grad-top: rgba(24, 36, 48, 0.88);
+  --clock-grad-mid: rgba(36, 52, 66, 0.72);
+  --clock-grad-bot: rgba(54, 72, 86, 0.36);
+  --clock-drop: drop-shadow(0 10px 26px rgba(255, 255, 255, 0.32));
 
   --glass-bg: rgba(248, 250, 252, 0.56);
   --glass-bg-hover: rgba(255, 255, 255, 0.74);
@@ -104,20 +109,39 @@ select {
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding-top: calc(var(--safe-top) + clamp(5.2rem, 15vh, 10.5rem));
+  padding-top: calc(var(--safe-top) + clamp(8.4rem, 19.5vh, 14.2rem));
   pointer-events: none;
 }
 
 .clock {
-  font-family: var(--font-display);
-  font-weight: 700;
+  font-family: var(--font-clock);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -0.045em;
-  line-height: 0.9;
-  font-size: clamp(5.2rem, 16vw, 13.5rem);
-  color: var(--clock-color);
-  text-shadow: var(--clock-shadow);
+  letter-spacing: -0.02em;
+  line-height: 0.84;
+  font-size: clamp(7.2rem, 21.5vw, 17.2rem);
+  background: linear-gradient(180deg, var(--clock-grad-top) 0%, var(--clock-grad-mid) 58%, var(--clock-grad-bot) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: var(--clock-drop);
   transition: opacity 0.25s ease;
+}
+
+html[data-clock-style="editorial"] .clock {
+  font-family: "Instrument Serif", Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.03em;
+  font-size: clamp(7.6rem, 23vw, 18.4rem);
+  line-height: 0.82;
+}
+
+html[data-clock-style="minimal"] .clock {
+  font-family: var(--font-ui);
+  font-weight: 300;
+  letter-spacing: -0.055em;
+  font-size: clamp(6.4rem, 18.5vw, 14.8rem);
+  line-height: 0.88;
 }
 
 .scene-fg {
@@ -394,17 +418,23 @@ html[data-night="true"] .night-veil {
   color: var(--text-secondary);
 }
 
-/* --- Suggestions & Inline LLM Answer Card --- */
+/* --- Suggestions & Inline LLM Answer Card (float upward so bar never jumps) --- */
 
 .command-panel,
 .llm-card {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 10px);
+  z-index: 30;
+  max-height: min(46dvh, 420px);
+  overflow-y: auto;
   border-radius: 16px;
   background: var(--glass-bg-strong);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-shadow);
   backdrop-filter: blur(24px) saturate(150%);
   -webkit-backdrop-filter: blur(24px) saturate(150%);
-  overflow: hidden;
 }
 
 .suggestion-row {
@@ -828,6 +858,32 @@ html[data-tone="light"] .scratchpad {
   gap: 12px;
 }
 
+.segmented {
+  display: inline-flex;
+  padding: 3px;
+  gap: 3px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.segmented-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 7px 12px;
+  border-radius: 9px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.segmented-btn.active {
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
 .field-row {
   display: flex;
   gap: 8px;
@@ -910,11 +966,19 @@ html[data-tone="light"] .scratchpad {
   }
 
   .clock-wrap {
-    padding-top: calc(var(--safe-top) + 14svh);
+    padding-top: calc(var(--safe-top) + 22svh);
   }
 
   .clock {
-    font-size: clamp(4.6rem, 23vw, 7.6rem);
+    font-size: clamp(6.2rem, 30vw, 9.6rem);
+  }
+
+  html[data-clock-style="editorial"] .clock {
+    font-size: clamp(6.4rem, 32vw, 10rem);
+  }
+
+  html[data-clock-style="minimal"] .clock {
+    font-size: clamp(5rem, 24vw, 7.8rem);
   }
 
   .spacer {

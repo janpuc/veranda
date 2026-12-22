@@ -1,13 +1,13 @@
+import "@fontsource/inter/latin-300.css";
 import "@fontsource/inter/latin-400.css";
 import "@fontsource/inter/latin-500.css";
 import "@fontsource/inter/latin-600.css";
 import "@fontsource/inter/latin-ext-400.css";
 import "@fontsource/inter/latin-ext-500.css";
 import "@fontsource/inter/latin-ext-600.css";
-import "@fontsource/plus-jakarta-sans/latin-600.css";
-import "@fontsource/plus-jakarta-sans/latin-700.css";
-import "@fontsource/plus-jakarta-sans/latin-ext-600.css";
-import "@fontsource/plus-jakarta-sans/latin-ext-700.css";
+import "@fontsource/oswald/latin-400.css";
+import "@fontsource/oswald/latin-500.css";
+import "@fontsource/instrument-serif/latin-400.css";
 import "./styles.css";
 
 import {
@@ -41,7 +41,7 @@ import {
   saveLocalPrefs,
   saveLocalWallpaper,
 } from "./storage";
-import type { AppItem, Mode, Prefs, SceneItem, VerandaState, WallpaperItem } from "./types";
+import type { AppItem, ClockStyle, Mode, Prefs, SceneItem, VerandaState, WallpaperItem } from "./types";
 
 // --- State ---
 let state: VerandaState = loadCachedState();
@@ -156,7 +156,7 @@ async function renderWallpaper(): Promise<void> {
   const themeColor = isNight ? "#0b111b" : wall.themeColor;
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) metaTheme.setAttribute("content", themeColor);
-  saveBootHint(wall.tone, themeColor);
+  saveBootHint(wall.tone, themeColor, state.prefs.clockStyle);
 
   const bgSrc = wall.source === "immich" ? await resolveProtectedImageUrl(wall.bgUrl) : wall.bgUrl;
   if (bgSrc && elSceneBg.getAttribute("src") !== bgSrc) {
@@ -198,6 +198,7 @@ function shouldApplyNightDim(): boolean {
 function renderClockAndDate(): void {
   const now = new Date();
   elClockWrap.classList.toggle("hidden", !state.prefs.clockVisible);
+  document.documentElement.dataset.clockStyle = state.prefs.clockStyle || "oswald";
 
   let hours = now.getHours();
   if (!state.prefs.clock24h) {
@@ -526,7 +527,7 @@ function updateCommandUI(): void {
 
   suggestions.push({
     title: `Search for "${trimmed}"`,
-    subtitle: state.config.searchUrl,
+    subtitle: hostFromUrl(state.config.searchUrl),
     badge: "Search",
     run: () => {
       window.location.href = buildSearchURL(state.config.searchUrl, trimmed);
@@ -989,8 +990,35 @@ async function renderSettingsSheet(): Promise<void> {
   const displayLabel = document.createElement("div");
   displayLabel.className = "settings-label";
   displayLabel.textContent = "Display";
+  const clockStyleRow = document.createElement("div");
+  clockStyleRow.className = "toggle-row";
+  const clockStyleLabel = document.createElement("span");
+  clockStyleLabel.textContent = "Clock font";
+  const seg = document.createElement("div");
+  seg.className = "segmented";
+  const styleOptions: Array<{ id: ClockStyle; label: string }> = [
+    { id: "oswald", label: "Condensed" },
+    { id: "editorial", label: "Editorial" },
+    { id: "minimal", label: "Minimal" },
+  ];
+  const currentStyle = state.prefs.clockStyle || "oswald";
+  for (const opt of styleOptions) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = currentStyle === opt.id ? "segmented-btn active" : "segmented-btn";
+    b.textContent = opt.label;
+    b.addEventListener("click", () => {
+      updatePrefs({ clockStyle: opt.id });
+      renderClockAndDate();
+      void renderSettingsSheet();
+    });
+    seg.append(b);
+  }
+  clockStyleRow.append(clockStyleLabel, seg);
+
   displayBlock.append(
     displayLabel,
+    clockStyleRow,
     makeToggle("24-hour clock", state.prefs.clock24h, (v) => {
       updatePrefs({ clock24h: v });
       renderClockAndDate();
@@ -1138,6 +1166,14 @@ async function renderSettingsSheet(): Promise<void> {
       });
       elSheetBody.append(outBtn);
     }
+  }
+}
+
+function hostFromUrl(raw: string): string {
+  try {
+    return new URL(raw).hostname;
+  } catch {
+    return raw;
   }
 }
 

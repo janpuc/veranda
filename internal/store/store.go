@@ -39,6 +39,7 @@ type Prefs struct {
 	AutoNightDim bool         `json:"autoNightDim"`
 	Clock24h     bool         `json:"clock24h"`
 	ClockVisible bool         `json:"clockVisible"`
+	ClockStyle   string       `json:"clockStyle"`
 	PinnedIDs    []string     `json:"pinnedIds"`
 	HiddenIDs    []string     `json:"hiddenIds"`
 	CustomBangs  []CustomBang `json:"customBangs"`
@@ -61,6 +62,7 @@ func DefaultPrefs() Prefs {
 		AutoNightDim: true,
 		Clock24h:     true,
 		ClockVisible: true,
+		ClockStyle:   "oswald",
 		PinnedIDs:    []string{},
 		HiddenIDs:    []string{},
 		CustomBangs:  []CustomBang{},
@@ -224,6 +226,9 @@ func normalizePrefs(p *Prefs) {
 	}
 	if p.WallpaperID == "" {
 		p.WallpaperID = "tatra-dusk"
+	}
+	if p.ClockStyle != "oswald" && p.ClockStyle != "editorial" && p.ClockStyle != "minimal" {
+		p.ClockStyle = "oswald"
 	}
 	if p.PinnedIDs == nil {
 		p.PinnedIDs = []string{}

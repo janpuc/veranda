@@ -1,24 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
   <defs>
     <linearGradient id="dawnSky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#c3cfd9"/>
-      <stop offset="38%" stop-color="#dce3e8"/>
-      <stop offset="68%" stop-color="#eae7df"/>
-      <stop offset="100%" stop-color="#ced6db"/>
+      <stop offset="0%" stop-color="#b9c7d3"/>
+      <stop offset="35%" stop-color="#d8e0e6"/>
+      <stop offset="68%" stop-color="#ebe7df"/>
+      <stop offset="100%" stop-color="#c6d0d6"/>
     </linearGradient>
-    <radialGradient id="sunMist" cx="50%" cy="46%" r="42%">
-      <stop offset="0%" stop-color="#fffaf0" stop-opacity="0.88"/>
-      <stop offset="50%" stop-color="#f2ece1" stop-opacity="0.35"/>
-      <stop offset="100%" stop-color="#dce3e8" stop-opacity="0"/>
+    <radialGradient id="sunMist" cx="50%" cy="44%" r="44%">
+      <stop offset="0%" stop-color="#fffbf2" stop-opacity="0.92"/>
+      <stop offset="50%" stop-color="#f1ebe0" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#d8e0e6" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="farBank" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#9caab3"/>
-      <stop offset="100%" stop-color="#b9c4cb"/>
+      <stop offset="0%" stop-color="#94a3ad"/>
+      <stop offset="100%" stop-color="#b7c3ca"/>
     </linearGradient>
+    <filter id="grainL" x="0" y="0" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.75" numOctaves="2" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+      <feComponentTransfer><feFuncA type="linear" slope="0.025"/></feComponentTransfer>
+    </filter>
   </defs>
   <rect width="1600" height="1000" fill="url(#dawnSky)"/>
   <rect width="1600" height="1000" fill="url(#sunMist)"/>
-  <!-- Soft distant fog bank -->
-  <path d="M0,515 Q260,468 540,498 T1120,480 T1600,505 L1600,1000 L0,1000 Z" fill="url(#farBank)" opacity="0.52"/>
-  <ellipse cx="800" cy="545" rx="760" ry="62" fill="#f3f4f2" opacity="0.55"/>
+  <path d="M0,505 Q260,455 540,486 T1120,468 T1600,492 L1600,1000 L0,1000 Z" fill="url(#farBank)" opacity="0.54"/>
+  <ellipse cx="800" cy="532" rx="780" ry="66" fill="#f5f6f4" opacity="0.6"/>
+  <rect width="1600" height="1000" filter="url(#grainL)"/>
 </svg>

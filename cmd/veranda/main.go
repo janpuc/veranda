@@ -59,13 +59,22 @@ func main() {
 	}
 
 	var srv *api.Server
+	var disc *k8s.Discoverer
 	onChange := func() {
+		if disc != nil {
+			for _, a := range disc.Apps() {
+				iconCache.Prefetch(a.Name, a.IconSpec, a.URL)
+			}
+		}
 		if srv != nil {
 			srv.BumpRevision()
 		}
 	}
 
-	disc := k8s.NewDiscoverer(cfg, logger, onChange)
+	disc = k8s.NewDiscoverer(cfg, logger, onChange)
+	for _, a := range disc.Apps() {
+		iconCache.Prefetch(a.Name, a.IconSpec, a.URL)
+	}
 	intMgr, err := integrations.NewManager(cfg, logger, onChange)
 	if err != nil {
 		logger.Error("failed initializing integrations", "error", err)

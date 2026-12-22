@@ -272,9 +272,12 @@ export async function resolveProtectedImageUrl(rawUrl: string): Promise<string> 
   try {
     const res = await fetch(full, { headers: authHeaders(), credentials: "omit" });
     if (!res.ok) return "";
+    const isFallback = res.headers.get("X-Veranda-Icon-Fallback") === "1";
     const blob = await res.blob();
     const objUrl = URL.createObjectURL(blob);
-    protectedImgCache.set(full, objUrl);
+    if (!isFallback) {
+      protectedImgCache.set(full, objUrl);
+    }
     return objUrl;
   } catch {
     return "";

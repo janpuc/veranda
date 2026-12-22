@@ -1,5 +1,5 @@
 const SHELL_CACHE = "veranda-shell-__BUILD_HASH__";
-const MEDIA_CACHE = "veranda-media-v1";
+const MEDIA_CACHE = "veranda-media-v2";
 const STATE_CACHE = "veranda-state-v1";
 
 const PRECACHE_URLS = [
@@ -98,7 +98,9 @@ async function cacheFirst(req, cacheName) {
   if (cached) return cached;
   try {
     const res = await fetch(req);
-    if (res.ok) {
+    const cc = (res.headers.get("Cache-Control") || "").toLowerCase();
+    const isFallback = res.headers.get("X-Veranda-Icon-Fallback") === "1";
+    if (res.ok && !isFallback && !cc.includes("no-store")) {
       cache.put(req, res.clone());
     }
     return res;

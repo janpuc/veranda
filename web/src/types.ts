@@ -1,5 +1,6 @@
 export type Mode = "chill" | "work";
 export type Tone = "dark" | "light";
+export type ClockStyle = "oswald" | "editorial" | "minimal";
 
 export interface AppItem {
   id: string;
@@ -74,6 +75,7 @@ export interface Prefs {
   autoNightDim: boolean;
   clock24h: boolean;
   clockVisible: boolean;
+  clockStyle: ClockStyle;
   pinnedIds: string[];
   hiddenIds: string[];
   customBangs: CustomBang[];

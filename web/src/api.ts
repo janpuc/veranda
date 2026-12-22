@@ -8,7 +8,7 @@ export interface StateFetchResult {
 }
 
 export function resolveApiUrl(path: string): string {
-  if (/^(https?:\/\/|blob:|\.\/|chrome-extension:\/\/|moz-extension:\/\/|data:)/.test(path)) {
+  if (/^(https?:\/\/|blob:|\.\/|chrome-extension:\/\/|moz-extension:\/\/|safari-web-extension:\/\/|data:)/.test(path)) {
     return path;
   }
   if (isExtensionContext()) {
@@ -112,6 +112,26 @@ export function recordVisitRemote(entry: HistoryEntry): void {
   const url = resolveApiUrl("/api/history");
   if (!url) return;
   try {
+    if (isExtensionContext()) {
+      const ext = loadExtensionConfig();
+      const g = globalThis as unknown as {
+        browser?: { runtime?: { sendMessage?: (msg: unknown) => Promise<void> | void } };
+        chrome?: { runtime?: { sendMessage?: (msg: unknown) => Promise<void> | void } };
+      };
+      const runtime = (g.browser || g.chrome)?.runtime;
+      if (runtime?.sendMessage && ext.serverUrl) {
+        const res = runtime.sendMessage({
+          type: "veranda:recordVisit",
+          serverUrl: ext.serverUrl,
+          token: ext.token,
+          entry,
+        });
+        if (res && typeof (res as Promise<void>).catch === "function") {
+          void (res as Promise<void>).catch(() => {});
+        }
+        return;
+      }
+    }
     if (!isExtensionContext() && typeof navigator !== "undefined" && navigator.sendBeacon) {
       if (navigator.sendBeacon(url, new Blob([JSON.stringify(entry)], { type: "application/json" }))) return;
     }

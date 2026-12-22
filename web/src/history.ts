@@ -193,7 +193,7 @@ export async function recentBrowserAppVisits(apps: AppItem[]): Promise<HistoryEn
   try {
     const items = await api.history.search({
       text: "",
-      maxResults: 80,
+      maxResults: 1000,
       startTime: Date.now() - 14 * 24 * 60 * 60 * 1000,
     });
     const out: HistoryEntry[] = [];

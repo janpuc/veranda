@@ -23,7 +23,7 @@ export interface SettingsSheetDeps {
   state: VerandaState;
   wallpapers: WallpaperItem[];
   profiles: Profile[];
-  dockLimits: { maxPinned: number; recentCount: number };
+  getDockLimits: () => { maxPinned: number; recentCount: number };
   setLocalWallpapers: (walls: WallpaperItem[]) => void;
   setSessionProfile: (id: string | null) => void;
   updatePrefs: (patch: Partial<Prefs>) => void;
@@ -205,7 +205,7 @@ function renderClockTab(pane: HTMLElement, deps: SettingsSheetDeps, rerender: ()
 
 function renderDockTab(pane: HTMLElement, deps: SettingsSheetDeps): void {
   pane.append(makePaneHeader("Dock Layout", "Control how many pinned and recently opened apps appear on the dock."));
-  const { maxPinned, recentCount } = deps.dockLimits;
+  const { maxPinned, recentCount } = deps.getDockLimits();
 
   const dockCard = makeSettingsCard([
     makeToggle(

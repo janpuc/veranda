@@ -17,7 +17,7 @@
   --glass-bg-strong: rgba(13, 19, 29, 0.86);
   --glass-border: rgba(255, 255, 255, 0.14);
   --glass-border-strong: rgba(255, 255, 255, 0.24);
-  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  --glass-inset: 0 0 0 0 transparent;
   --glass-shadow: 0 18px 46px rgba(3, 7, 14, 0.38);
   --surface-card: rgba(255, 255, 255, 0.045);
   --surface-hover: rgba(255, 255, 255, 0.09);
@@ -52,7 +52,7 @@ html[data-tone="light"] {
   --glass-bg-strong: rgba(246, 249, 252, 0.92);
   --glass-border: rgba(24, 38, 52, 0.13);
   --glass-border-strong: rgba(24, 38, 52, 0.24);
-  --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.74);
+  --glass-inset: 0 0 0 0 transparent;
   --glass-shadow: 0 16px 40px rgba(18, 28, 40, 0.16);
   --surface-card: rgba(255, 255, 255, 0.54);
   --surface-hover: rgba(20, 30, 44, 0.08);
@@ -271,13 +271,17 @@ html[data-night="true"] .night-veil {
 
 .mode-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
   background: transparent;
-  padding: 6px 15px;
+  padding: 0 15px;
   min-height: 36px;
   border-radius: 999px;
   font-size: 0.82rem;
   font-weight: 500;
+  line-height: 1;
   color: var(--text-secondary);
   cursor: pointer;
   white-space: nowrap;
@@ -294,7 +298,7 @@ html[data-night="true"] .night-veil {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 14px 0 16px;
   border-radius: 999px;
   border: 1px solid var(--glass-border);
@@ -304,6 +308,7 @@ html[data-night="true"] .night-veil {
   -webkit-backdrop-filter: blur(20px) saturate(145%);
   font-size: 0.84rem;
   font-weight: 500;
+  line-height: 1;
   color: var(--text-primary);
   cursor: pointer;
   opacity: 0.88;
@@ -428,10 +433,11 @@ html[data-tone="light"] .profile-menu-item.active {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 15px;
+  padding: 7px 15px;
   border-radius: 999px;
   font-size: 0.85rem;
   font-weight: 500;
+  line-height: 1.2;
   letter-spacing: 0.01em;
   color: var(--text-primary);
   background: var(--glass-bg);
@@ -529,11 +535,16 @@ html[data-tone="light"] .profile-menu-item.active {
 
 .media-dismiss {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
   border: 0;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 2px 6px;
+  padding: 0;
   font-size: 1rem;
   line-height: 1;
 }
@@ -544,7 +555,7 @@ html[data-tone="light"] .profile-menu-item.active {
   gap: 10px;
   width: 100%;
   height: 56px;
-  padding: 0 12px 0 16px;
+  padding: 0 14px 0 16px;
   border-radius: 19px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
@@ -601,11 +612,16 @@ html[data-tone="light"] .active-chip {
 
 .active-chip-clear {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
   border: 0;
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  padding: 0 2px;
+  padding: 0;
   font-size: 0.95rem;
   line-height: 1;
 }
@@ -648,12 +664,14 @@ html[data-tone="light"] .active-chip {
   justify-content: center;
   width: 28px;
   height: 28px;
+  padding: 0;
   border-radius: 999px;
   border: 1px solid var(--glass-border);
   background: rgba(255, 255, 255, 0.05);
   color: var(--text-muted);
   font-size: 0.78rem;
   font-weight: 600;
+  line-height: 1;
   flex-shrink: 0;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
@@ -843,12 +861,24 @@ html[data-tone="light"] .suggestion-badge.searchable {
 
 .sheet-close-sm {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
   border: 0;
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
   font-size: 1.1rem;
-  padding: 2px 6px;
+  line-height: 1;
+  padding: 0;
+}
+
+.sheet-close-sm:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .llm-card-body {
@@ -953,7 +983,7 @@ html[data-tone="light"] .suggestion-badge.searchable {
   content: "";
   position: absolute;
   top: 100%;
-  left: 50%;
+  left: calc(50% + var(--arrow-shift, 0px));
   transform: translateX(-50%);
   border: 5px solid transparent;
   border-top-color: var(--glass-border-strong);
@@ -971,7 +1001,7 @@ html[data-tone="light"] .suggestion-badge.searchable {
   justify-content: center;
   gap: 6px;
   max-width: 100%;
-  padding: 8px 11px;
+  padding: 8px;
   border-radius: 22px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
@@ -1003,11 +1033,11 @@ html[data-tone="light"] .suggestion-badge.searchable {
   width: 54px;
   height: 54px;
   flex: 0 0 54px;
-  padding: 6px;
-  border-radius: 15px;
+  padding: 0;
+  border-radius: 14px;
   text-decoration: none;
   color: var(--text-primary);
-  transition: background 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: background 0.16s ease, opacity 0.16s ease;
 }
 
 .dock.show-labels .dock-item {
@@ -1025,8 +1055,12 @@ html[data-tone="light"] .suggestion-badge.searchable {
 .dock-item:focus-visible {
   opacity: 1;
   background: var(--surface-hover);
-  transform: translateY(-4px) scale(1.08);
   outline: none;
+}
+
+.dock-item:hover .dock-icon,
+.dock-item:focus-visible .dock-icon {
+  transform: scale(1.08);
 }
 
 .dock-icon {
@@ -1035,6 +1069,7 @@ html[data-tone="light"] .suggestion-badge.searchable {
   border-radius: 10px;
   object-fit: contain;
   flex-shrink: 0;
+  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .dock.show-labels .dock-icon {
@@ -1252,15 +1287,20 @@ html[data-tone="light"] .suggestion-badge.searchable {
 
 .card-action-btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   border: 0;
   background: transparent;
   color: var(--text-muted);
   min-width: 30px;
   min-height: 30px;
+  padding: 0;
   border-radius: 8px;
   cursor: pointer;
   flex-shrink: 0;
-  font-size: 0.84rem;
+  font-size: 0.88rem;
+  line-height: 1;
 }
 
 .card-action-btn:hover {
@@ -2019,14 +2059,19 @@ html[data-tone="light"] .switch-track {
 
 .btn {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
   min-height: 38px;
-  padding: 7px 14px;
+  padding: 0 14px;
   border-radius: 11px;
   border: 1px solid var(--glass-border);
   background: rgba(255, 255, 255, 0.1);
   color: var(--text-primary);
   font-size: 0.84rem;
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
 }
 

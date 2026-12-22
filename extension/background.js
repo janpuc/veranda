@@ -187,5 +187,21 @@ api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     void syncSearchRules(msg).then(() => sendResponse?.({ ok: true }));
     return true;
   }
+  if (msg?.type === "veranda:recordVisit") {
+    const serverUrl = normalizeServerUrl(msg.serverUrl);
+    if (serverUrl && msg.entry) {
+      const headers = { "Content-Type": "application/json" };
+      const tok = String(msg.token || "").trim();
+      if (tok) headers["Authorization"] = `Bearer ${tok}`;
+      void fetch(`${serverUrl}/api/history`, {
+        method: "POST",
+        headers,
+        credentials: "omit",
+        body: JSON.stringify(msg.entry),
+      }).catch(() => {});
+    }
+    sendResponse?.({ ok: true });
+    return false;
+  }
   return false;
 });

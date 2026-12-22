@@ -522,7 +522,9 @@ func (s *Server) withCORSAndHeaders(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "same-origin")
 
 		origin := r.Header.Get("Origin")
-		if strings.HasPrefix(origin, "chrome-extension://") || strings.HasPrefix(origin, "moz-extension://") {
+		if strings.HasPrefix(origin, "chrome-extension://") ||
+			strings.HasPrefix(origin, "moz-extension://") ||
+			strings.HasPrefix(origin, "safari-web-extension://") {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, If-None-Match")

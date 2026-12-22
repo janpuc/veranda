@@ -288,7 +288,7 @@ function fitDockLimits(desiredPinned: number, desiredRecent: number): { maxPinne
   const showLabels = Boolean(state.prefs.dockShowLabels);
 
   let shellPad = 48;
-  let dockChrome = 24;
+  let dockChrome = 18;
   let gap = 6;
   let sepWidth = 13;
   let tileWidth = showLabels ? 74 : 54;
@@ -352,7 +352,7 @@ function computeDock(): { pinned: AppItem[]; recent: AppItem[] } {
         (h.appId ? byId.get(h.appId) : undefined) ||
         byCanon.get(canonicalUrl(h.url)) ||
         (h.host ? byHost.get(h.host.toLowerCase()) : undefined);
-      if (!app || app.dock === "exclude" || pinnedIds.has(app.id) || recent.some((r) => r.id === app.id)) continue;
+      if (!app || pinnedIds.has(app.id) || recent.some((r) => r.id === app.id)) continue;
       recent.push(app);
       if (recent.length >= recentCount) break;
     }
@@ -611,13 +611,24 @@ function showDockTooltip(anchor: HTMLElement, app: AppItem): void {
   if (state.prefs.dockShowLabels) return;
   const wrap = elDock.parentElement;
   if (!wrap) return;
-  const centerX = anchor.getBoundingClientRect().left - wrap.getBoundingClientRect().left + anchor.getBoundingClientRect().width / 2;
+  const wrapRect = wrap.getBoundingClientRect();
+  const anchorRect = anchor.getBoundingClientRect();
+  const rawCenter = anchorRect.left - wrapRect.left + anchorRect.width / 2;
 
   elDockTooltip.innerHTML = "";
   elDockTooltip.append(el("span", undefined, app.name));
   if (app.bang) elDockTooltip.append(el("span", "dock-tooltip-bang", `!${app.bang}`));
-  elDockTooltip.style.left = `${Math.round(centerX)}px`;
   elDockTooltip.classList.remove("hidden");
+
+  // Clamp tooltip inside dock-wrap while keeping its pointer arrow centered on the icon
+  const halfTip = elDockTooltip.offsetWidth / 2;
+  const minCenter = halfTip + 4;
+  const maxCenter = Math.max(minCenter, wrapRect.width - halfTip - 4);
+  const clamped = Math.min(maxCenter, Math.max(minCenter, rawCenter));
+  const arrowShift = Math.round(rawCenter - clamped);
+
+  elDockTooltip.style.left = `${Math.round(clamped)}px`;
+  elDockTooltip.style.setProperty("--arrow-shift", `${arrowShift}px`);
   requestAnimationFrame(() => elDockTooltip.classList.add("visible"));
 }
 
@@ -1440,7 +1451,7 @@ function openSettingsSheetContent(): void {
     state,
     wallpapers: allWallpapers(),
     profiles: availableProfiles(),
-    dockLimits: effectiveDockLimits(),
+    getDockLimits: effectiveDockLimits,
     setLocalWallpapers: (walls) => {
       localWallpapers = walls;
     },

@@ -85,25 +85,57 @@ spec:
                     name:
                       type: string
                 nameFrom:
-                  $ref: "#/components/schemas/secretKeyRef"
+                  type: object
+                  properties:
+                    secretKeyRef:
+                      type: object
+                      required: [name, key]
+                      properties:
+                        name:
+                          type: string
+                        key:
+                          type: string
                 urlFrom:
-                  $ref: "#/components/schemas/secretKeyRef"
+                  type: object
+                  properties:
+                    secretKeyRef:
+                      type: object
+                      required: [name, key]
+                      properties:
+                        name:
+                          type: string
+                        key:
+                          type: string
                 descriptionFrom:
-                  $ref: "#/components/schemas/secretKeyRef"
+                  type: object
+                  properties:
+                    secretKeyRef:
+                      type: object
+                      required: [name, key]
+                      properties:
+                        name:
+                          type: string
+                        key:
+                          type: string
                 iconFrom:
-                  $ref: "#/components/schemas/secretKeyRef"
+                  type: object
+                  properties:
+                    secretKeyRef:
+                      type: object
+                      required: [name, key]
+                      properties:
+                        name:
+                          type: string
+                        key:
+                          type: string
                 bangFrom:
-                  $ref: "#/components/schemas/secretKeyRef"
-          components:
-            schemas:
-              secretKeyRef:
-                type: object
-                properties:
-                  secretKeyRef:
-                    type: object
-                    required: [name, key]
-                    properties:
-                      name:
-                        type: string
-                      key:
-                        type: string
+                  type: object
+                  properties:
+                    secretKeyRef:
+                      type: object
+                      required: [name, key]
+                      properties:
+                        name:
+                          type: string
+                        key:
+                          type: string

@@ -13,27 +13,19 @@ import (
 
 	"github.com/janpuc/veranda/internal/auth"
 	"github.com/janpuc/veranda/internal/config"
+	"github.com/janpuc/veranda/internal/discovery"
 	"github.com/janpuc/veranda/internal/icons"
-	"github.com/janpuc/veranda/internal/integrations"
-	"github.com/janpuc/veranda/internal/k8s"
-	"github.com/janpuc/veranda/internal/llm"
+	"github.com/janpuc/veranda/internal/plugins"
 	"github.com/janpuc/veranda/internal/store"
 )
 
-func TestStateETagAndPrefsAndBangs(t *testing.T) {
+func TestStateETagPrefsAndHistory(t *testing.T) {
 	dir := t.TempDir()
-	cfg := &config.Config{
-		PublicURL:       "http://localhost:8080",
-		DataDir:         dir,
-		SearchURL:       "https://www.google.com/search?q={query}",
-		DiscoverDefault: []string{"httproute", "ingress"},
-		K8sDisabled:     true,
-		DemoApps:        true,
-		AuthDisabled:    true,
-		SessionSecret:   "0123456789abcdef0123456789abcdef",
-		NightStartHour:  22,
-		NightEndHour:    6,
-	}
+	cfg := config.Default()
+	cfg.Server.DataDir = dir
+	cfg.Discovery.Demo = true
+	cfg.Auth.Mode = "none"
+
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	st, err := store.Open(dir)
 	if err != nil {
@@ -45,21 +37,20 @@ func TestStateETagAndPrefsAndBangs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("auth new: %v", err)
 	}
-	disc := k8s.NewDiscoverer(cfg, logger, nil)
+	disc := discovery.NewRegistry(cfg, logger, nil)
 	iconCache, err := icons.NewCache(dir)
 	if err != nil {
 		t.Fatalf("icons cache: %v", err)
 	}
-	intMgr, err := integrations.NewManager(cfg, logger, nil)
+	plugMgr, err := plugins.NewManager(cfg, logger, nil)
 	if err != nil {
-		t.Fatalf("integrations manager: %v", err)
+		t.Fatalf("plugins manager: %v", err)
 	}
-	llmClient := llm.NewClient(cfg, logger, nil)
 	memFS := fstest.MapFS{
 		"index.html": {Data: []byte("<!doctype html><html></html>")},
 	}
 
-	srv := NewServer(cfg, logger, st, authMgr, disc, iconCache, intMgr, llmClient, memFS)
+	srv := NewServer(cfg, logger, st, authMgr, disc, iconCache, plugMgr, memFS)
 	h := srv.Handler()
 
 	// Health check
@@ -67,6 +58,14 @@ func TestStateETagAndPrefsAndBangs(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 healthz, got %d", rec.Code)
+	}
+
+	// Record a visit
+	visitBody := []byte(`{"url":"https://github.com","title":"GitHub"}`)
+	recVisit := httptest.NewRecorder()
+	h.ServeHTTP(recVisit, httptest.NewRequest(http.MethodPost, "/api/history", bytes.NewReader(visitBody)))
+	if recVisit.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 history record, got %d", recVisit.Code)
 	}
 
 	// State JSON + ETag
@@ -84,20 +83,11 @@ func TestStateETagAndPrefsAndBangs(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &state); err != nil {
 		t.Fatalf("decode state: %v", err)
 	}
-	if len(state.Apps) == 0 {
-		t.Fatalf("expected demo apps in state")
+	if len(state.Apps) == 0 || len(state.History) != 1 || state.History[0].URL != "https://github.com" {
+		t.Fatalf("unexpected state apps=%d history=%+v", len(state.Apps), state.History)
 	}
-	if state.Config.SearchURL != "https://www.google.com/search?q={query}" {
-		t.Fatalf("unexpected default search url: %s", state.Config.SearchURL)
-	}
-	foundBangs := map[string]bool{}
-	for _, b := range state.Bangs {
-		foundBangs[b.Trigger] = true
-	}
-	for _, want := range []string{"g", "b", "gmap"} {
-		if !foundBangs[want] {
-			t.Fatalf("missing required builtin bang %q", want)
-		}
+	if state.Config.DockMaxPinned != 8 || state.Config.DockRecentCount != 3 {
+		t.Fatalf("unexpected dock config: %+v", state.Config)
 	}
 
 	// Conditional 304
@@ -109,8 +99,8 @@ func TestStateETagAndPrefsAndBangs(t *testing.T) {
 		t.Fatalf("expected 304 with matching ETag, got %d", rec304.Code)
 	}
 
-	// Prefs save
-	prefsBody := []byte(`{"mode":"work","wallpaperId":"nordic-pine","autoNightDim":true,"clock24h":true,"clockVisible":true,"scratchpad":"hello"}`)
+	// Prefs save with appOverrides
+	prefsBody := []byte(`{"mode":"work","wallpaperId":"misty-pines","clockStyle":"editorial","clockDepth":true,"appOverrides":{"demo/plex":{"dock":"exclude","weight":99}}}`)
 	reqPrefs := httptest.NewRequest(http.MethodPut, "/api/prefs", bytes.NewReader(prefsBody))
 	recPrefs := httptest.NewRecorder()
 	h.ServeHTTP(recPrefs, reqPrefs)

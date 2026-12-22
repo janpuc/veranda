@@ -519,14 +519,12 @@ func renderMonogramSVG(name string) string {
 			break
 		}
 	}
-	palette := []string{
-		"#3b6ea5", "#4c7c6c", "#7c618a", "#9d6a52",
-		"#516b8c", "#5d7d5e", "#875c6e", "#6f774d",
-	}
+	// Sleek muted frosted glass badge instead of bright flat color squares
+	tints := []string{"#243242", "#263638", "#2d2a3d", "#362b2d", "#27333d", "#2d352e"}
 	sum := sha256.Sum256([]byte(strings.ToLower(trimmed)))
-	bg := palette[int(sum[0])%len(palette)]
+	bg := tints[int(sum[0])%len(tints)]
 	return fmt.Sprintf(
-		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="%s"/><text x="50%%" y="53%%" dominant-baseline="middle" text-anchor="middle" fill="#f8fafc" font-family="system-ui,-apple-system,sans-serif" font-size="30" font-weight="600">%s</text></svg>`,
+		`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%%" stop-color="#ffffff" stop-opacity="0.14"/><stop offset="100%%" stop-color="#000000" stop-opacity="0.12"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="%s"/><rect width="64" height="64" rx="16" fill="url(#g)"/><rect x="1" y="1" width="62" height="62" rx="15" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.5"/><text x="50%%" y="53%%" dominant-baseline="middle" text-anchor="middle" fill="#e8eff7" fill-opacity="0.9" font-family="system-ui,-apple-system,sans-serif" font-size="27" font-weight="500">%s</text></svg>`,
 		bg,
 		html.EscapeString(letter),
 	)

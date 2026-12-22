@@ -9,11 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
+
+	"github.com/janpuc/veranda/internal/model"
 )
 
 type Store struct {
@@ -27,26 +31,6 @@ type User struct {
 	Groups []string `json:"groups,omitempty"`
 }
 
-type CustomBang struct {
-	Trigger     string `json:"trigger"`
-	Name        string `json:"name"`
-	URLTemplate string `json:"urlTemplate"`
-}
-
-type Prefs struct {
-	Mode         string       `json:"mode"`
-	WallpaperID  string       `json:"wallpaperId"`
-	AutoNightDim bool         `json:"autoNightDim"`
-	Clock24h     bool         `json:"clock24h"`
-	ClockVisible bool         `json:"clockVisible"`
-	ClockStyle   string       `json:"clockStyle"`
-	PinnedIDs    []string     `json:"pinnedIds"`
-	HiddenIDs    []string     `json:"hiddenIds"`
-	CustomBangs  []CustomBang `json:"customBangs"`
-	Scratchpad   string       `json:"scratchpad"`
-	UpdatedAt    string       `json:"updatedAt"`
-}
-
 type APIToken struct {
 	ID         string `json:"id"`
 	Name       string `json:"name"`
@@ -55,19 +39,25 @@ type APIToken struct {
 	LastUsedAt string `json:"lastUsedAt,omitempty"`
 }
 
-func DefaultPrefs() Prefs {
-	return Prefs{
-		Mode:         "chill",
-		WallpaperID:  "tatra-dusk",
-		AutoNightDim: true,
-		Clock24h:     true,
-		ClockVisible: true,
-		ClockStyle:   "oswald",
-		PinnedIDs:    []string{},
-		HiddenIDs:    []string{},
-		CustomBangs:  []CustomBang{},
-		Scratchpad:   "",
-		UpdatedAt:    time.Unix(0, 0).UTC().Format(time.RFC3339),
+func DefaultPrefs() model.Prefs {
+	return model.Prefs{
+		Mode:            "chill",
+		WallpaperID:     "alpine-dusk",
+		ToneOverride:    "auto",
+		AutoNightDim:    true,
+		Clock24h:        true,
+		ClockVisible:    true,
+		ClockStyle:      "oswald",
+		ClockDepth:      true,
+		ClockOffset:     0,
+		ClockScale:      100,
+		ClockFade:       true,
+		DockMaxPinned:   0,
+		DockRecentCount: -1,
+		AppOverrides:    map[string]model.AppOverride{},
+		CustomBangs:     []model.CustomBang{},
+		Scratchpad:      "",
+		UpdatedAt:       time.Unix(0, 0).UTC().Format(time.RFC3339),
 	}
 }
 
@@ -129,6 +119,19 @@ CREATE TABLE IF NOT EXISTS api_tokens (
 	last_used_at TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_api_tokens_user ON api_tokens(user_id);
+
+CREATE TABLE IF NOT EXISTS visit_history (
+	user_id TEXT NOT NULL,
+	url TEXT NOT NULL,
+	app_id TEXT NOT NULL DEFAULT '',
+	title TEXT NOT NULL DEFAULT '',
+	host TEXT NOT NULL DEFAULT '',
+	icon_url TEXT NOT NULL DEFAULT '',
+	visit_count INTEGER NOT NULL DEFAULT 1,
+	last_visited_at TEXT NOT NULL,
+	PRIMARY KEY (user_id, url)
+);
+CREATE INDEX IF NOT EXISTS idx_history_user_recent ON visit_history(user_id, last_visited_at DESC);
 `
 	_, err := s.db.Exec(schema)
 	return err
@@ -167,7 +170,7 @@ func (s *Store) GetUser(ctx context.Context, id string) (*User, error) {
 	return &u, nil
 }
 
-func (s *Store) GetPrefs(ctx context.Context, userID string) (Prefs, error) {
+func (s *Store) GetPrefs(ctx context.Context, userID string) (model.Prefs, error) {
 	var dataJSON string
 	err := s.db.QueryRowContext(ctx, `SELECT data_json FROM prefs WHERE user_id = ?`, userID).Scan(&dataJSON)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -184,7 +187,7 @@ func (s *Store) GetPrefs(ctx context.Context, userID string) (Prefs, error) {
 	return p, nil
 }
 
-func (s *Store) SavePrefs(ctx context.Context, userID string, incoming Prefs) (Prefs, error) {
+func (s *Store) SavePrefs(ctx context.Context, userID string, incoming model.Prefs) (model.Prefs, error) {
 	normalizePrefs(&incoming)
 	now := time.Now().UTC()
 	inTime, err := time.Parse(time.RFC3339Nano, incoming.UpdatedAt)
@@ -195,7 +198,7 @@ func (s *Store) SavePrefs(ctx context.Context, userID string, incoming Prefs) (P
 
 	existing, err := s.GetPrefs(ctx, userID)
 	if err != nil {
-		return Prefs{}, err
+		return model.Prefs{}, err
 	}
 	if exTime, err := time.Parse(time.RFC3339Nano, existing.UpdatedAt); err == nil {
 		if inTime.Before(exTime) {
@@ -205,7 +208,7 @@ func (s *Store) SavePrefs(ctx context.Context, userID string, incoming Prefs) (P
 
 	raw, err := json.Marshal(incoming)
 	if err != nil {
-		return Prefs{}, err
+		return model.Prefs{}, err
 	}
 	_, err = s.db.ExecContext(ctx, `
 		INSERT INTO prefs (user_id, data_json, updated_at)
@@ -215,30 +218,108 @@ func (s *Store) SavePrefs(ctx context.Context, userID string, incoming Prefs) (P
 			updated_at = excluded.updated_at
 	`, userID, string(raw), incoming.UpdatedAt)
 	if err != nil {
-		return Prefs{}, err
+		return model.Prefs{}, err
 	}
 	return incoming, nil
 }
 
-func normalizePrefs(p *Prefs) {
+func normalizePrefs(p *model.Prefs) {
 	if p.Mode != "chill" && p.Mode != "work" {
 		p.Mode = "chill"
 	}
 	if p.WallpaperID == "" {
-		p.WallpaperID = "tatra-dusk"
+		p.WallpaperID = "alpine-dusk"
+	}
+	if p.ToneOverride != "auto" && p.ToneOverride != "dark" && p.ToneOverride != "light" {
+		p.ToneOverride = "auto"
 	}
 	if p.ClockStyle != "oswald" && p.ClockStyle != "editorial" && p.ClockStyle != "minimal" {
 		p.ClockStyle = "oswald"
 	}
-	if p.PinnedIDs == nil {
-		p.PinnedIDs = []string{}
+	if p.ClockOffset < -14 {
+		p.ClockOffset = -14
 	}
-	if p.HiddenIDs == nil {
-		p.HiddenIDs = []string{}
+	if p.ClockOffset > 14 {
+		p.ClockOffset = 14
+	}
+	if p.ClockScale < 75 || p.ClockScale > 125 {
+		p.ClockScale = 100
+	}
+	if p.AppOverrides == nil {
+		p.AppOverrides = map[string]model.AppOverride{}
 	}
 	if p.CustomBangs == nil {
-		p.CustomBangs = []CustomBang{}
+		p.CustomBangs = []model.CustomBang{}
 	}
+}
+
+func (s *Store) RecordVisit(ctx context.Context, userID string, entry model.HistoryEntry) error {
+	rawURL := strings.TrimSpace(entry.URL)
+	if rawURL == "" {
+		return errors.New("empty url")
+	}
+	host := entry.Host
+	if host == "" {
+		if u, err := url.Parse(rawURL); err == nil {
+			host = u.Hostname()
+		}
+	}
+	title := strings.TrimSpace(entry.Title)
+	if title == "" {
+		title = host
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+
+	_, err := s.db.ExecContext(ctx, `
+		INSERT INTO visit_history (user_id, url, app_id, title, host, icon_url, visit_count, last_visited_at)
+		VALUES (?, ?, ?, ?, ?, ?, 1, ?)
+		ON CONFLICT(user_id, url) DO UPDATE SET
+			app_id = CASE WHEN excluded.app_id != '' THEN excluded.app_id ELSE visit_history.app_id END,
+			title = CASE WHEN excluded.title != '' THEN excluded.title ELSE visit_history.title END,
+			host = CASE WHEN excluded.host != '' THEN excluded.host ELSE visit_history.host END,
+			icon_url = CASE WHEN excluded.icon_url != '' THEN excluded.icon_url ELSE visit_history.icon_url END,
+			visit_count = visit_history.visit_count + 1,
+			last_visited_at = excluded.last_visited_at
+	`, userID, rawURL, entry.AppID, title, host, entry.IconURL, now)
+	if err != nil {
+		return err
+	}
+
+	// Keep table compact per user (max 300 entries)
+	_, _ = s.db.ExecContext(ctx, `
+		DELETE FROM visit_history
+		WHERE user_id = ? AND url NOT IN (
+			SELECT url FROM visit_history WHERE user_id = ? ORDER BY last_visited_at DESC LIMIT 300
+		)
+	`, userID, userID)
+	return nil
+}
+
+func (s *Store) ListHistory(ctx context.Context, userID string, limit int) ([]model.HistoryEntry, error) {
+	if limit <= 0 || limit > 300 {
+		limit = 120
+	}
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT url, app_id, title, host, icon_url, visit_count, last_visited_at
+		FROM visit_history
+		WHERE user_id = ?
+		ORDER BY last_visited_at DESC
+		LIMIT ?
+	`, userID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []model.HistoryEntry{}
+	for rows.Next() {
+		var h model.HistoryEntry
+		if err := rows.Scan(&h.URL, &h.AppID, &h.Title, &h.Host, &h.IconURL, &h.VisitCount, &h.LastVisitedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) CreateSession(ctx context.Context, userID string, ttl time.Duration) (string, error) {

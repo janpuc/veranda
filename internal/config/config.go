@@ -4,194 +4,379 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
-	"strconv"
+	"regexp"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
+var envVarRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
+
 type Config struct {
-	ListenAddr string
-	PublicURL  string
-	DataDir    string
+	Server    ServerConfig    `yaml:"server"`
+	Auth      AuthConfig      `yaml:"auth"`
+	Discovery DiscoveryConfig `yaml:"discovery"`
+	Dock      DockConfig      `yaml:"dock"`
+	Plugins   PluginsConfig   `yaml:"plugins"`
+}
 
-	SearchURL       string
-	SuggestURL      string
-	DiscoverDefault []string
-	K8sDisabled     bool
-	Kubeconfig      string
-	DemoApps        bool
+type ServerConfig struct {
+	ListenAddr       string `yaml:"listenAddr"`
+	PublicURL        string `yaml:"publicUrl"`
+	DataDir          string `yaml:"dataDir"`
+	AnnotationPrefix string `yaml:"annotationPrefix"`
+	SearchURL        string `yaml:"searchUrl"`
+	SuggestURL       string `yaml:"suggestUrl"`
+	NightStartHour   int    `yaml:"nightStartHour"`
+	NightEndHour     int    `yaml:"nightEndHour"`
+}
 
-	AuthDisabled      bool
-	OIDCIssuer        string
-	OIDCClientID      string
-	OIDCClientSecret  string
-	OIDCAllowedGroups []string
-	SessionSecret     string
+type AuthConfig struct {
+	Mode          string            `yaml:"mode"` // "none" | "forward_auth" | "oidc"
+	SessionSecret string            `yaml:"sessionSecret"`
+	OIDC          OIDCConfig        `yaml:"oidc"`
+	ForwardAuth   ForwardAuthConfig `yaml:"forwardAuth"`
+}
 
-	LLMBaseURL      string
-	LLMAPIKey       string
-	LLMModel        string
-	LLMAmbientBrief bool
+type OIDCConfig struct {
+	Issuer        string   `yaml:"issuer"`
+	ClientID      string   `yaml:"clientId"`
+	ClientSecret  string   `yaml:"clientSecret"`
+	AllowedGroups []string `yaml:"allowedGroups"`
+}
 
-	WeatherLat      string
-	WeatherLon      string
-	WeatherLocation string
+type ForwardAuthConfig struct {
+	UserHeader    string   `yaml:"userHeader"`
+	EmailHeader   string   `yaml:"emailHeader"`
+	NameHeader    string   `yaml:"nameHeader"`
+	GroupsHeader  string   `yaml:"groupsHeader"`
+	AllowedGroups []string `yaml:"allowedGroups"`
+}
 
-	GatusURL string
+type DiscoveryConfig struct {
+	Kubernetes *K8sDiscoveryConfig    `yaml:"kubernetes,omitempty"`
+	Docker     *DockerDiscoveryConfig `yaml:"docker,omitempty"`
+	Static     []StaticAppConfig      `yaml:"static,omitempty"`
+	Demo       bool                   `yaml:"demo,omitempty"`
+}
 
-	KarakeepURL    string
-	KarakeepAPIKey string
+type K8sDiscoveryConfig struct {
+	Enabled      *bool    `yaml:"enabled,omitempty"`
+	DefaultKinds []string `yaml:"defaultKinds,omitempty"`
+	Kubeconfig   string   `yaml:"kubeconfig,omitempty"`
+}
 
-	ImmichURL     string
-	ImmichAPIKey  string
-	ImmichAlbumID string
+type DockerDiscoveryConfig struct {
+	Enabled       *bool  `yaml:"enabled,omitempty"`
+	Host          string `yaml:"host,omitempty"`
+	DefaultScheme string `yaml:"defaultScheme,omitempty"`
+}
 
-	HAURL           string
-	HAToken         string
-	HAWeatherEntity string
-	HAMediaEntities []string
-	HAScenes        []string
+type StaticAppConfig struct {
+	ID          string   `yaml:"id"`
+	Name        string   `yaml:"name"`
+	Group       string   `yaml:"group"`
+	Description string   `yaml:"description"`
+	URL         string   `yaml:"url"`
+	Icon        string   `yaml:"icon"`
+	Bang        string   `yaml:"bang"`
+	Dock        string   `yaml:"dock"`   // "include" | "exclude" | "auto"
+	Search      string   `yaml:"search"` // "include" | "exclude"
+	Weight      *int     `yaml:"weight"`
+	Modes       []string `yaml:"modes"`
+	StatusKey   string   `yaml:"statusKey"`
+}
 
-	NightStartHour int
-	NightEndHour   int
+type DockConfig struct {
+	MaxPinned   int `yaml:"maxPinned"`
+	RecentCount int `yaml:"recentCount"`
+}
+
+// PluginsConfig holds curated opt-in plugins and declarative custom plugins.
+// Any pointer field left nil is never loaded and allocates zero goroutines.
+type PluginsConfig struct {
+	Weather        *WeatherPluginConfig    `yaml:"weather,omitempty"`
+	Status         *StatusPluginConfig     `yaml:"status,omitempty"`
+	Media          *MediaPluginConfig      `yaml:"media,omitempty"`
+	Wallpapers     *WallpapersPluginConfig `yaml:"wallpapers,omitempty"`
+	Bookmarks      *BookmarksPluginConfig  `yaml:"bookmarks,omitempty"`
+	Actions        *ActionsPluginConfig    `yaml:"actions,omitempty"`
+	AI             *AIPluginConfig         `yaml:"ai,omitempty"`
+	CustomCommands []CustomCommandConfig   `yaml:"customCommands,omitempty"`
+	CustomAmbient  []CustomAmbientConfig   `yaml:"customAmbient,omitempty"`
+}
+
+type WeatherPluginConfig struct {
+	Provider string `yaml:"provider"` // "open-meteo" | "home-assistant"
+	Lat      string `yaml:"lat,omitempty"`
+	Lon      string `yaml:"lon,omitempty"`
+	Location string `yaml:"location,omitempty"`
+	URL      string `yaml:"url,omitempty"`
+	Token    string `yaml:"token,omitempty"`
+	Entity   string `yaml:"entity,omitempty"`
+}
+
+type StatusPluginConfig struct {
+	Provider string `yaml:"provider"` // "gatus" | "uptime-kuma"
+	URL      string `yaml:"url"`
+	Slug     string `yaml:"slug,omitempty"` // uptime-kuma status page slug
+}
+
+type MediaPluginConfig struct {
+	Provider string   `yaml:"provider"` // "home-assistant" | "plex" | "jellyfin"
+	URL      string   `yaml:"url"`
+	Token    string   `yaml:"token"`
+	Entities []string `yaml:"entities,omitempty"` // home-assistant media_player.*
+}
+
+type WallpapersPluginConfig struct {
+	Provider string `yaml:"provider"` // "immich" | "folder"
+	URL      string `yaml:"url,omitempty"`
+	APIKey   string `yaml:"apiKey,omitempty"`
+	AlbumID  string `yaml:"albumId,omitempty"`
+	Dir      string `yaml:"dir,omitempty"`
+}
+
+type BookmarksPluginConfig struct {
+	Provider string `yaml:"provider"` // "karakeep" | "linkding"
+	URL      string `yaml:"url"`
+	APIKey   string `yaml:"apiKey"`
+}
+
+type ActionsPluginConfig struct {
+	Provider string   `yaml:"provider"` // "home-assistant"
+	URL      string   `yaml:"url"`
+	Token    string   `yaml:"token"`
+	Scenes   []string `yaml:"scenes,omitempty"`
+}
+
+type AIPluginConfig struct {
+	Provider string `yaml:"provider"` // "openai"
+	BaseURL  string `yaml:"baseUrl"`
+	APIKey   string `yaml:"apiKey,omitempty"`
+	Model    string `yaml:"model"`
+}
+
+type CustomCommandConfig struct {
+	ID          string            `yaml:"id,omitempty"`
+	Trigger     string            `yaml:"trigger"` // e.g. "!clip" or ">backup"
+	Name        string            `yaml:"name"`
+	Placeholder string            `yaml:"placeholder,omitempty"`
+	Method      string            `yaml:"method,omitempty"` // default POST
+	URL         string            `yaml:"url"`
+	Headers     map[string]string `yaml:"headers,omitempty"`
+	Body        string            `yaml:"body,omitempty"`
+	Toast       string            `yaml:"toast,omitempty"`
+}
+
+type CustomAmbientConfig struct {
+	ID       string            `yaml:"id,omitempty"`
+	Name     string            `yaml:"name"`
+	Interval string            `yaml:"interval,omitempty"` // default 5m
+	URL      string            `yaml:"url"`
+	Headers  map[string]string `yaml:"headers,omitempty"`
+	ShowWhen string            `yaml:"showWhen,omitempty"` // Go template returning "true" or non-empty
+	Template string            `yaml:"template"`           // Go template rendering pill text
+	Tone     string            `yaml:"tone,omitempty"`     // "neutral" | "warn"
+}
+
+func Default() *Config {
+	return &Config{
+		Server: ServerConfig{
+			ListenAddr:       ":8080",
+			PublicURL:        "http://localhost:8080",
+			DataDir:          "/data",
+			AnnotationPrefix: "getveranda.dev",
+			SearchURL:        "https://www.google.com/search?q={query}",
+			NightStartHour:   22,
+			NightEndHour:     6,
+		},
+		Auth: AuthConfig{
+			Mode: "none",
+			ForwardAuth: ForwardAuthConfig{
+				UserHeader:   "Remote-User",
+				EmailHeader:  "Remote-Email",
+				NameHeader:   "Remote-Name",
+				GroupsHeader: "Remote-Groups",
+			},
+		},
+		Dock: DockConfig{
+			MaxPinned:   8,
+			RecentCount: 3,
+		},
+	}
 }
 
 func Load() (*Config, error) {
-	cfg := &Config{
-		ListenAddr:      envStr("VERANDA_LISTEN_ADDR", ":8080"),
-		PublicURL:       strings.TrimRight(envStr("VERANDA_PUBLIC_URL", "http://localhost:8080"), "/"),
-		DataDir:         envStr("VERANDA_DATA_DIR", "/data"),
-		SearchURL:       envStr("VERANDA_SEARCH_URL", "https://www.google.com/search?q={query}"),
-		SuggestURL:      envStr("VERANDA_SUGGEST_URL", ""),
-		DiscoverDefault: envCSV("VERANDA_DISCOVER_DEFAULT", "httproute,ingress"),
-		K8sDisabled:     envBool("VERANDA_K8S_DISABLED", false),
-		Kubeconfig:      envStr("VERANDA_KUBECONFIG", ""),
-		DemoApps:        envBool("VERANDA_DEMO_APPS", false),
+	cfg := Default()
 
-		AuthDisabled:      envBool("VERANDA_AUTH_DISABLED", false),
-		OIDCIssuer:        strings.TrimRight(envStr("VERANDA_OIDC_ISSUER", ""), "/"),
-		OIDCClientID:      envStr("VERANDA_OIDC_CLIENT_ID", ""),
-		OIDCClientSecret:  envStr("VERANDA_OIDC_CLIENT_SECRET", ""),
-		OIDCAllowedGroups: envCSV("VERANDA_OIDC_ALLOWED_GROUPS", ""),
-		SessionSecret:     envStr("VERANDA_SESSION_SECRET", ""),
-
-		LLMBaseURL:      strings.TrimRight(envStr("VERANDA_LLM_BASE_URL", ""), "/"),
-		LLMAPIKey:       envStr("VERANDA_LLM_API_KEY", ""),
-		LLMModel:        envStr("VERANDA_LLM_MODEL", "local/qwen3-1.7b"),
-		LLMAmbientBrief: envBool("VERANDA_LLM_AMBIENT_BRIEF", false),
-
-		WeatherLat:      envStr("VERANDA_WEATHER_LAT", ""),
-		WeatherLon:      envStr("VERANDA_WEATHER_LON", ""),
-		WeatherLocation: envStr("VERANDA_WEATHER_LOCATION", ""),
-
-		GatusURL: strings.TrimRight(envStr("VERANDA_GATUS_URL", ""), "/"),
-
-		KarakeepURL:    strings.TrimRight(envStr("VERANDA_KARAKEEP_URL", ""), "/"),
-		KarakeepAPIKey: envStr("VERANDA_KARAKEEP_API_KEY", ""),
-
-		ImmichURL:     strings.TrimRight(envStr("VERANDA_IMMICH_URL", ""), "/"),
-		ImmichAPIKey:  envStr("VERANDA_IMMICH_API_KEY", ""),
-		ImmichAlbumID: envStr("VERANDA_IMMICH_ALBUM_ID", ""),
-
-		HAURL:           strings.TrimRight(envStr("VERANDA_HA_URL", ""), "/"),
-		HAToken:         envStr("VERANDA_HA_TOKEN", ""),
-		HAWeatherEntity: envStr("VERANDA_HA_WEATHER_ENTITY", ""),
-		HAMediaEntities: envCSV("VERANDA_HA_MEDIA_ENTITIES", ""),
-		HAScenes:        envCSV("VERANDA_HA_SCENES", ""),
-
-		NightStartHour: envInt("VERANDA_NIGHT_START_HOUR", 22),
-		NightEndHour:   envInt("VERANDA_NIGHT_END_HOUR", 6),
+	configPath := strings.TrimSpace(os.Getenv("VERANDA_CONFIG"))
+	if configPath == "" {
+		for _, candidate := range []string{"/config/veranda.yaml", "./veranda.yaml"} {
+			if _, err := os.Stat(candidate); err == nil {
+				configPath = candidate
+				break
+			}
+		}
 	}
 
-	if !cfg.AuthDisabled {
-		if cfg.OIDCIssuer == "" || cfg.OIDCClientID == "" {
-			return nil, errors.New("VERANDA_OIDC_ISSUER and VERANDA_OIDC_CLIENT_ID are required unless VERANDA_AUTH_DISABLED=true")
+	if configPath != "" {
+		raw, err := os.ReadFile(configPath)
+		if err != nil {
+			return nil, fmt.Errorf("read config %s: %w", configPath, err)
 		}
-		if len(cfg.SessionSecret) < 32 {
-			return nil, errors.New("VERANDA_SESSION_SECRET must be at least 32 characters unless VERANDA_AUTH_DISABLED=true")
+		expanded := expandEnv(string(raw))
+		if err := yaml.Unmarshal([]byte(expanded), cfg); err != nil {
+			return nil, fmt.Errorf("parse config %s: %w", configPath, err)
 		}
-	} else if cfg.SessionSecret == "" {
-		b := make([]byte, 32)
-		_, _ = rand.Read(b)
-		cfg.SessionSecret = hex.EncodeToString(b)
 	}
 
+	applyEnvOverrides(cfg)
+	if err := normalizeAndValidate(cfg); err != nil {
+		return nil, err
+	}
 	return cfg, nil
 }
 
-func (c *Config) LLMEnabled() bool {
-	return c.LLMBaseURL != ""
+func expandEnv(input string) string {
+	return envVarRe.ReplaceAllStringFunc(input, func(match string) string {
+		parts := envVarRe.FindStringSubmatch(match)
+		if len(parts) < 2 {
+			return match
+		}
+		if val, ok := os.LookupEnv(parts[1]); ok && val != "" {
+			return val
+		}
+		if len(parts) >= 3 {
+			return parts[2]
+		}
+		return ""
+	})
 }
 
-func (c *Config) KarakeepEnabled() bool {
-	return c.KarakeepURL != "" && c.KarakeepAPIKey != ""
+func applyEnvOverrides(cfg *Config) {
+	if v := strings.TrimSpace(os.Getenv("VERANDA_LISTEN_ADDR")); v != "" {
+		cfg.Server.ListenAddr = v
+	}
+	if v := strings.TrimSpace(os.Getenv("VERANDA_PUBLIC_URL")); v != "" {
+		cfg.Server.PublicURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("VERANDA_DATA_DIR")); v != "" {
+		cfg.Server.DataDir = v
+	}
+	if v := strings.TrimSpace(os.Getenv("VERANDA_SEARCH_URL")); v != "" {
+		cfg.Server.SearchURL = v
+	}
+	if v := strings.TrimSpace(os.Getenv("VERANDA_SUGGEST_URL")); v != "" {
+		cfg.Server.SuggestURL = v
+	}
+	if strings.EqualFold(strings.TrimSpace(os.Getenv("VERANDA_DEMO_APPS")), "true") {
+		cfg.Discovery.Demo = true
+	}
 }
 
-func (c *Config) HAEnabled() bool {
-	return c.HAURL != "" && c.HAToken != ""
+func normalizeAndValidate(cfg *Config) error {
+	cfg.Server.PublicURL = strings.TrimRight(strings.TrimSpace(cfg.Server.PublicURL), "/")
+	if cfg.Server.ListenAddr == "" {
+		cfg.Server.ListenAddr = ":8080"
+	}
+	if cfg.Server.DataDir == "" {
+		cfg.Server.DataDir = "/data"
+	}
+	cfg.Server.AnnotationPrefix = strings.TrimRight(strings.TrimSpace(cfg.Server.AnnotationPrefix), "/.")
+	if cfg.Server.AnnotationPrefix == "" {
+		cfg.Server.AnnotationPrefix = "getveranda.dev"
+	}
+	if cfg.Server.SearchURL == "" {
+		cfg.Server.SearchURL = "https://www.google.com/search?q={query}"
+	}
+	if cfg.Dock.MaxPinned <= 0 {
+		cfg.Dock.MaxPinned = 8
+	}
+	if cfg.Dock.RecentCount < 0 {
+		cfg.Dock.RecentCount = 3
+	}
+
+	cfg.Auth.Mode = strings.ToLower(strings.TrimSpace(cfg.Auth.Mode))
+	if cfg.Auth.Mode == "" {
+		cfg.Auth.Mode = "none"
+	}
+	switch cfg.Auth.Mode {
+	case "none", "forward_auth":
+		if cfg.Auth.SessionSecret == "" {
+			b := make([]byte, 32)
+			_, _ = rand.Read(b)
+			cfg.Auth.SessionSecret = hex.EncodeToString(b)
+		}
+		if cfg.Auth.ForwardAuth.UserHeader == "" {
+			cfg.Auth.ForwardAuth.UserHeader = "Remote-User"
+		}
+		if cfg.Auth.ForwardAuth.EmailHeader == "" {
+			cfg.Auth.ForwardAuth.EmailHeader = "Remote-Email"
+		}
+		if cfg.Auth.ForwardAuth.NameHeader == "" {
+			cfg.Auth.ForwardAuth.NameHeader = "Remote-Name"
+		}
+		if cfg.Auth.ForwardAuth.GroupsHeader == "" {
+			cfg.Auth.ForwardAuth.GroupsHeader = "Remote-Groups"
+		}
+	case "oidc":
+		cfg.Auth.OIDC.Issuer = strings.TrimRight(strings.TrimSpace(cfg.Auth.OIDC.Issuer), "/")
+		if cfg.Auth.OIDC.Issuer == "" || cfg.Auth.OIDC.ClientID == "" {
+			return errors.New("auth.oidc.issuer and auth.oidc.clientId are required when auth.mode is oidc")
+		}
+		if len(cfg.Auth.SessionSecret) < 32 {
+			return errors.New("auth.sessionSecret must be at least 32 characters when auth.mode is oidc")
+		}
+	default:
+		return fmt.Errorf("unsupported auth.mode %q (expected none, forward_auth, or oidc)", cfg.Auth.Mode)
+	}
+
+	if cfg.Discovery.Kubernetes != nil && len(cfg.Discovery.Kubernetes.DefaultKinds) == 0 {
+		cfg.Discovery.Kubernetes.DefaultKinds = []string{"httproute", "ingress"}
+	}
+	if cfg.Discovery.Docker != nil {
+		if cfg.Discovery.Docker.Host == "" {
+			cfg.Discovery.Docker.Host = "unix:///var/run/docker.sock"
+		}
+		if cfg.Discovery.Docker.DefaultScheme == "" {
+			cfg.Discovery.Docker.DefaultScheme = "https"
+		}
+	}
+	return nil
 }
 
-func (c *Config) ImmichEnabled() bool {
-	return c.ImmichURL != "" && c.ImmichAPIKey != "" && c.ImmichAlbumID != ""
+func (c *Config) K8sEnabled() bool {
+	if c.Discovery.Kubernetes == nil {
+		return false
+	}
+	if c.Discovery.Kubernetes.Enabled == nil {
+		return true
+	}
+	return *c.Discovery.Kubernetes.Enabled
 }
 
-func (c *Config) WeatherEnabled() bool {
-	return (c.WeatherLat != "" && c.WeatherLon != "") || (c.HAEnabled() && c.HAWeatherEntity != "")
+func (c *Config) DockerEnabled() bool {
+	if c.Discovery.Docker == nil {
+		return false
+	}
+	if c.Discovery.Docker.Enabled == nil {
+		return true
+	}
+	return *c.Discovery.Docker.Enabled
 }
 
-func (c *Config) DiscoverKind(kind string) bool {
+func (c *Config) K8sDiscoverKind(kind string) bool {
+	if c.Discovery.Kubernetes == nil {
+		return false
+	}
 	k := strings.ToLower(kind)
-	for _, d := range c.DiscoverDefault {
+	for _, d := range c.Discovery.Kubernetes.DefaultKinds {
 		if strings.ToLower(d) == k {
 			return true
 		}
 	}
 	return false
-}
-
-func envStr(key, fallback string) string {
-	if v, ok := os.LookupEnv(key); ok {
-		return strings.TrimSpace(v)
-	}
-	return fallback
-}
-
-func envBool(key string, fallback bool) bool {
-	v := envStr(key, "")
-	if v == "" {
-		return fallback
-	}
-	b, err := strconv.ParseBool(v)
-	if err != nil {
-		return fallback
-	}
-	return b
-}
-
-func envInt(key string, fallback int) int {
-	v := envStr(key, "")
-	if v == "" {
-		return fallback
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return fallback
-	}
-	return n
-}
-
-func envCSV(key, fallback string) []string {
-	raw := envStr(key, fallback)
-	if raw == "" {
-		return nil
-	}
-	parts := strings.Split(raw, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
-		}
-	}
-	return out
 }

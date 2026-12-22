@@ -1,6 +1,6 @@
 const SHELL_CACHE = "veranda-shell-__BUILD_HASH__";
-const MEDIA_CACHE = "veranda-media-v2";
-const STATE_CACHE = "veranda-state-v1";
+const MEDIA_CACHE = "veranda-media-v3";
+const STATE_CACHE = "veranda-state-v2";
 
 const PRECACHE_URLS = [
   "./",
@@ -8,14 +8,16 @@ const PRECACHE_URLS = [
   "./boot.js",
   "./manifest.json",
   "./icons/veranda.svg",
-  "./scenes/tatra-dusk-bg.svg",
-  "./scenes/tatra-dusk-fg.svg",
-  "./scenes/vistula-fog-bg.svg",
-  "./scenes/vistula-fog-fg.svg",
-  "./scenes/kazimierz-rooftops-bg.svg",
-  "./scenes/kazimierz-rooftops-fg.svg",
-  "./scenes/nordic-pine-bg.svg",
-  "./scenes/nordic-pine-fg.svg",
+  "./scenes/alpine-dusk-bg.webp",
+  "./scenes/alpine-dusk-fg.webp",
+  "./scenes/misty-pines-bg.webp",
+  "./scenes/misty-pines-fg.webp",
+  "./scenes/morning-ridge-bg.webp",
+  "./scenes/morning-ridge-fg.webp",
+  "./scenes/coastal-twilight-bg.webp",
+  "./scenes/coastal-twilight-fg.webp",
+  "./scenes/golden-mesa-bg.webp",
+  "./scenes/golden-mesa-fg.webp",
   ...__PRECACHE_ASSETS__,
 ];
 
@@ -42,7 +44,6 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Never cache OIDC auth flows, address-bar redirects, or operational endpoints
   if (
     url.pathname.startsWith("/auth/") ||
     url.pathname === "/go" ||
@@ -54,24 +55,20 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // State JSON: Stale-While-Revalidate
   if (url.pathname === "/api/state.json") {
     event.respondWith(staleWhileRevalidate(req, STATE_CACHE));
     return;
   }
 
-  // Icons and proxied wallpapers: Cache-First
   if (url.pathname.startsWith("/api/icons/") || url.pathname.startsWith("/api/wallpapers/")) {
     event.respondWith(cacheFirst(req, MEDIA_CACHE));
     return;
   }
 
-  // Other API calls stay network-only
   if (url.pathname.startsWith("/api/")) {
     return;
   }
 
-  // Navigation requests: Cache-First with background refresh for 0 ms PWA open
   if (req.mode === "navigate") {
     event.respondWith(
       caches.open(SHELL_CACHE).then(async (cache) => {
@@ -88,7 +85,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Static shell, fonts, JS, CSS, scenes: Cache-First
   event.respondWith(cacheFirst(req, SHELL_CACHE));
 });
 

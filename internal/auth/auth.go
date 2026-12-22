@@ -53,28 +53,34 @@ func New(ctx context.Context, cfg *config.Config, st *store.Store) (*Manager, er
 	m := &Manager{
 		cfg:    cfg,
 		store:  st,
-		secret: []byte(cfg.SessionSecret),
-		secure: strings.HasPrefix(cfg.PublicURL, "https://"),
-	}
-	if cfg.AuthDisabled {
-		_ = st.UpsertUser(ctx, store.User{ID: "local", Name: "Local User", Email: ""})
-		return m, nil
+		secret: []byte(cfg.Auth.SessionSecret),
+		secure: strings.HasPrefix(cfg.Server.PublicURL, "https://"),
 	}
 
-	provider, err := oidc.NewProvider(ctx, cfg.OIDCIssuer)
-	if err != nil {
-		return nil, fmt.Errorf("oidc discovery (%s): %w", cfg.OIDCIssuer, err)
+	switch cfg.Auth.Mode {
+	case "none":
+		_ = st.UpsertUser(ctx, store.User{ID: "default", Name: "Local"})
+		return m, nil
+	case "forward_auth":
+		return m, nil
+	case "oidc":
+		provider, err := oidc.NewProvider(ctx, cfg.Auth.OIDC.Issuer)
+		if err != nil {
+			return nil, fmt.Errorf("oidc discovery (%s): %w", cfg.Auth.OIDC.Issuer, err)
+		}
+		m.provider = provider
+		m.verifier = provider.Verifier(&oidc.Config{ClientID: cfg.Auth.OIDC.ClientID})
+		m.oauthCfg = &oauth2.Config{
+			ClientID:     cfg.Auth.OIDC.ClientID,
+			ClientSecret: cfg.Auth.OIDC.ClientSecret,
+			RedirectURL:  cfg.Server.PublicURL + "/auth/callback",
+			Endpoint:     provider.Endpoint(),
+			Scopes:       []string{oidc.ScopeOpenID, "profile", "email", "groups"},
+		}
+		return m, nil
+	default:
+		return nil, fmt.Errorf("unknown auth mode: %s", cfg.Auth.Mode)
 	}
-	m.provider = provider
-	m.verifier = provider.Verifier(&oidc.Config{ClientID: cfg.OIDCClientID})
-	m.oauthCfg = &oauth2.Config{
-		ClientID:     cfg.OIDCClientID,
-		ClientSecret: cfg.OIDCClientSecret,
-		RedirectURL:  cfg.PublicURL + "/auth/callback",
-		Endpoint:     provider.Endpoint(),
-		Scopes:       []string{oidc.ScopeOpenID, "profile", "email", "groups"},
-	}
-	return m, nil
 }
 
 func UserFromContext(ctx context.Context) *store.User {
@@ -85,10 +91,11 @@ func UserFromContext(ctx context.Context) *store.User {
 }
 
 func (m *Manager) ResolveUser(r *http.Request) *store.User {
-	if m.cfg.AuthDisabled {
-		return &store.User{ID: "local", Name: "Local User"}
+	if m.cfg.Auth.Mode == "none" {
+		return &store.User{ID: "default", Name: "Local"}
 	}
 
+	// Bearer personal API token works in both forward_auth and oidc modes (for extension sync)
 	if authz := r.Header.Get("Authorization"); strings.HasPrefix(authz, "Bearer ") {
 		raw := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
 		if raw != "" {
@@ -96,6 +103,10 @@ func (m *Manager) ResolveUser(r *http.Request) *store.User {
 				return u
 			}
 		}
+	}
+
+	if m.cfg.Auth.Mode == "forward_auth" {
+		return m.resolveForwardAuth(r)
 	}
 
 	cookie, err := r.Cookie(sessionCookieName)
@@ -107,6 +118,33 @@ func (m *Manager) ResolveUser(r *http.Request) *store.User {
 		}
 	}
 	return nil
+}
+
+func (m *Manager) resolveForwardAuth(r *http.Request) *store.User {
+	fa := m.cfg.Auth.ForwardAuth
+	uid := strings.TrimSpace(r.Header.Get(fa.UserHeader))
+	if uid == "" {
+		return nil
+	}
+	email := strings.TrimSpace(r.Header.Get(fa.EmailHeader))
+	name := strings.TrimSpace(r.Header.Get(fa.NameHeader))
+	if name == "" {
+		name = uid
+	}
+	var groups []string
+	if rawGroups := strings.TrimSpace(r.Header.Get(fa.GroupsHeader)); rawGroups != "" {
+		for _, g := range strings.Split(rawGroups, ",") {
+			if g = strings.TrimSpace(g); g != "" {
+				groups = append(groups, g)
+			}
+		}
+	}
+	if !groupAllowed(groups, fa.AllowedGroups) {
+		return nil
+	}
+	u := store.User{ID: uid, Email: email, Name: name, Groups: groups}
+	_ = m.store.UpsertUser(r.Context(), u)
+	return &u
 }
 
 func (m *Manager) ResolveUserWithQueryToken(r *http.Request) *store.User {
@@ -127,7 +165,11 @@ func (m *Manager) RequireAuth(next http.Handler) http.Handler {
 		if u == nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"error":"unauthorized","loginUrl":"/auth/login"}`))
+			if m.cfg.Auth.Mode == "oidc" {
+				_, _ = w.Write([]byte(`{"error":"unauthorized","loginUrl":"/auth/login"}`))
+			} else {
+				_, _ = w.Write([]byte(`{"error":"unauthorized"}`))
+			}
 			return
 		}
 		ctx := context.WithValue(r.Context(), userCtxKey, u)
@@ -136,7 +178,7 @@ func (m *Manager) RequireAuth(next http.Handler) http.Handler {
 }
 
 func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request) {
-	if m.cfg.AuthDisabled {
+	if m.cfg.Auth.Mode != "oidc" {
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
@@ -175,16 +217,16 @@ func (m *Manager) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		MaxAge:   600,
 	})
 
-	url := m.oauthCfg.AuthCodeURL(
+	authURL := m.oauthCfg.AuthCodeURL(
 		state,
 		oauth2.S256ChallengeOption(verifier),
 		oidc.Nonce(nonce),
 	)
-	http.Redirect(w, r, url, http.StatusFound)
+	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
 func (m *Manager) HandleCallback(w http.ResponseWriter, r *http.Request) {
-	if m.cfg.AuthDisabled {
+	if m.cfg.Auth.Mode != "oidc" {
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
@@ -250,7 +292,7 @@ func (m *Manager) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if len(claims.Groups) == 0 && len(m.cfg.OIDCAllowedGroups) > 0 {
+	if len(claims.Groups) == 0 && len(m.cfg.Auth.OIDC.AllowedGroups) > 0 {
 		if ui, err := m.provider.UserInfo(r.Context(), oauth2.StaticTokenSource(token)); err == nil {
 			var uiClaims struct {
 				Groups []string `json:"groups"`
@@ -260,7 +302,7 @@ func (m *Manager) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if !m.isGroupAllowed(claims.Groups) {
+	if !groupAllowed(claims.Groups, m.cfg.Auth.OIDC.AllowedGroups) {
 		http.Error(w, "forbidden: group not allowed", http.StatusForbidden)
 		return
 	}
@@ -330,12 +372,12 @@ func (m *Manager) HandleLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (m *Manager) isGroupAllowed(userGroups []string) bool {
-	if len(m.cfg.OIDCAllowedGroups) == 0 {
+func groupAllowed(userGroups, allowedGroups []string) bool {
+	if len(allowedGroups) == 0 {
 		return true
 	}
-	allowed := make(map[string]struct{}, len(m.cfg.OIDCAllowedGroups))
-	for _, g := range m.cfg.OIDCAllowedGroups {
+	allowed := make(map[string]struct{}, len(allowedGroups))
+	for _, g := range allowedGroups {
 		allowed[strings.ToLower(g)] = struct{}{}
 	}
 	for _, g := range userGroups {

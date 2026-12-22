@@ -13,10 +13,9 @@ import (
 	"github.com/janpuc/veranda/internal/api"
 	"github.com/janpuc/veranda/internal/auth"
 	"github.com/janpuc/veranda/internal/config"
+	"github.com/janpuc/veranda/internal/discovery"
 	"github.com/janpuc/veranda/internal/icons"
-	"github.com/janpuc/veranda/internal/integrations"
-	"github.com/janpuc/veranda/internal/k8s"
-	"github.com/janpuc/veranda/internal/llm"
+	"github.com/janpuc/veranda/internal/plugins"
 	"github.com/janpuc/veranda/internal/store"
 	"github.com/janpuc/veranda/internal/webassets"
 )
@@ -33,7 +32,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.Open(cfg.DataDir)
+	st, err := store.Open(cfg.Server.DataDir)
 	if err != nil {
 		logger.Error("failed opening sqlite store", "error", err)
 		os.Exit(1)
@@ -46,7 +45,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	iconCache, err := icons.NewCache(cfg.DataDir)
+	iconCache, err := icons.NewCache(cfg.Server.DataDir)
 	if err != nil {
 		logger.Error("failed initializing icon cache", "error", err)
 		os.Exit(1)
@@ -59,7 +58,7 @@ func main() {
 	}
 
 	var srv *api.Server
-	var disc *k8s.Discoverer
+	var disc *discovery.Registry
 	onChange := func() {
 		if disc != nil {
 			for _, a := range disc.Apps() {
@@ -71,25 +70,24 @@ func main() {
 		}
 	}
 
-	disc = k8s.NewDiscoverer(cfg, logger, onChange)
+	disc = discovery.NewRegistry(cfg, logger, onChange)
 	for _, a := range disc.Apps() {
 		iconCache.Prefetch(a.Name, a.IconSpec, a.URL)
 	}
-	intMgr, err := integrations.NewManager(cfg, logger, onChange)
+
+	plugMgr, err := plugins.NewManager(cfg, logger, onChange)
 	if err != nil {
-		logger.Error("failed initializing integrations", "error", err)
+		logger.Error("failed initializing plugins", "error", err)
 		os.Exit(1)
 	}
-	llmClient := llm.NewClient(cfg, logger, onChange)
 
-	srv = api.NewServer(cfg, logger, st, authMgr, disc, iconCache, intMgr, llmClient, staticFS)
+	srv = api.NewServer(cfg, logger, st, authMgr, disc, iconCache, plugMgr, staticFS)
 
 	if err := disc.Start(ctx); err != nil {
-		logger.Error("failed starting kubernetes discovery", "error", err)
+		logger.Error("failed starting discovery", "error", err)
 		os.Exit(1)
 	}
-	intMgr.Start(ctx)
-	llmClient.StartAmbientBrief(ctx, intMgr.Weather)
+	plugMgr.Start(ctx)
 
 	go func() {
 		ticker := time.NewTicker(time.Hour)
@@ -105,14 +103,18 @@ func main() {
 	}()
 
 	httpServer := &http.Server{
-		Addr:              cfg.ListenAddr,
+		Addr:              cfg.Server.ListenAddr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {
-		logger.Info("veranda listening", "addr", cfg.ListenAddr, "authDisabled", cfg.AuthDisabled)
+		logger.Info("veranda listening",
+			"addr", cfg.Server.ListenAddr,
+			"authMode", cfg.Auth.Mode,
+			"annotationPrefix", cfg.Server.AnnotationPrefix,
+		)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("http server failed", "error", err)
 			stop()

@@ -14,20 +14,37 @@ import {
   analyzeImageTone,
   createToken,
   deleteToken,
+  executeCustomCommand,
   fetchState,
   listTokens,
   logout,
-  matchLLMIntent,
   pushPrefs,
   resolveApiUrl,
   resolveProtectedImageUrl,
-  saveKarakeepUrl,
-  searchKarakeep,
-  streamLLMAsk,
-  triggerHAScene,
+  saveBookmarkUrl,
+  searchBookmarks,
+  streamAIAsk,
+  triggerScene,
 } from "./api";
-import { buildSearchURL, filterApps, filterScenes, isDirectURL, parseBang } from "./commands";
+import {
+  buildBangURL,
+  buildSearchURL,
+  filterApps,
+  filterScenes,
+  parseBang,
+  parseDirectURL,
+  rankHistory,
+} from "./commands";
 import { BUNDLED_WALLPAPERS } from "./defaults";
+import {
+  hasBrowserHistoryPermission,
+  loadLocalHistory,
+  mergeHistory,
+  recordVisit,
+  requestBrowserHistoryPermission,
+  saveLocalHistory,
+  searchBrowserHistory,
+} from "./history";
 import {
   deleteLocalWallpaper,
   isExtensionContext,
@@ -41,26 +58,55 @@ import {
   saveLocalPrefs,
   saveLocalWallpaper,
 } from "./storage";
-import type { AppItem, ClockStyle, Mode, Prefs, SceneItem, VerandaState, WallpaperItem } from "./types";
+import type {
+  AppItem,
+  AppOverride,
+  BangItem,
+  ClockStyle,
+  CommandMeta,
+  DockPolicy,
+  HistoryEntry,
+  Mode,
+  Prefs,
+  SceneItem,
+  SearchPolicy,
+  Tone,
+  ToneOverride,
+  VerandaState,
+  WallpaperItem,
+} from "./types";
 
 // --- State ---
 let state: VerandaState = loadCachedState();
+let historyEntries: HistoryEntry[] = mergeHistory(loadLocalHistory(), state.history || []);
 let localWallpapers: WallpaperItem[] = [];
 let activeSheet: "apps" | "notes" | "settings" | null = null;
+let editingAppId: string | null = null;
 let selectedSuggestionIndex = 0;
 let mediaDismissedTitle = "";
-let llmAbort: AbortController | null = null;
+let aiAbort: AbortController | null = null;
 let prefsSyncTimer: number | null = null;
-let karakeepSearchTimer: number | null = null;
+let asyncSearchTimer: number | null = null;
 let toastTimer: number | null = null;
 let loginUrl = "/auth/login";
 let needsAuth = false;
+
+type ActiveChip =
+  | { kind: "bang"; bang: BangItem }
+  | { kind: "command"; cmd: CommandMeta }
+  | { kind: "save" }
+  | { kind: "ai" }
+  | { kind: "scene" }
+  | null;
+let activeChip: ActiveChip = null;
 
 interface Suggestion {
   title: string;
   subtitle?: string;
   badge?: string;
   iconUrl?: string;
+  glyph?: string;
+  secondary?: boolean;
   run: () => void;
 }
 let currentSuggestions: Suggestion[] = [];
@@ -73,7 +119,7 @@ const elClock = document.getElementById("clock") as HTMLTimeElement;
 const elDate = document.getElementById("date-text") as HTMLElement;
 const elWeatherSep = document.getElementById("weather-sep") as HTMLElement;
 const elWeather = document.getElementById("weather-text") as HTMLElement;
-const elBrief = document.getElementById("ambient-brief") as HTMLElement;
+const elAmbientPills = document.getElementById("ambient-pills") as HTMLElement;
 const elModeChill = document.getElementById("mode-chill") as HTMLButtonElement;
 const elModeWork = document.getElementById("mode-work") as HTMLButtonElement;
 const elAuthBtn = document.getElementById("auth-btn") as HTMLButtonElement;
@@ -86,6 +132,10 @@ const elMediaDismiss = document.getElementById("media-dismiss") as HTMLButtonEle
 const elCmdForm = document.getElementById("command-form") as HTMLFormElement;
 const elCmdInput = document.getElementById("command-input") as HTMLInputElement;
 const elCmdPrefix = document.getElementById("command-prefix") as HTMLElement;
+const elActiveChip = document.getElementById("active-chip") as HTMLElement;
+const elActiveChipIcon = document.getElementById("active-chip-icon") as HTMLImageElement;
+const elActiveChipLabel = document.getElementById("active-chip-label") as HTMLElement;
+const elActiveChipClear = document.getElementById("active-chip-clear") as HTMLButtonElement;
 const elCmdHint = document.getElementById("command-hint") as HTMLElement;
 const elCmdPanel = document.getElementById("command-panel") as HTMLElement;
 const elLLMCard = document.getElementById("llm-card") as HTMLElement;
@@ -106,7 +156,7 @@ startClockTicker();
 bindEvents();
 handleInitialQueryParams();
 
-// --- Background Hydration (Never Blocks First Paint) ---
+// --- Background Hydration ---
 void listLocalWallpapers().then((walls) => {
   localWallpapers = walls;
   if (state.prefs.wallpaperId.startsWith("local:")) {
@@ -122,13 +172,73 @@ if ("serviceWorker" in navigator && !isExtensionContext()) {
   });
 }
 
+// --- App Resolution (merges local overrides immediately) ---
+
+function resolvedApps(): AppItem[] {
+  const overrides = state.prefs.appOverrides || {};
+  return (state.apps || [])
+    .map((base) => {
+      const ov = overrides[base.id];
+      if (!ov) return base;
+      return {
+        ...base,
+        name: ov.name || base.name,
+        bang: ov.bang !== undefined && ov.bang !== "" ? ov.bang.replace(/^!/, "").toLowerCase() : base.bang,
+        dock: ov.dock || base.dock,
+        search: ov.search || base.search,
+        weight: typeof ov.weight === "number" ? ov.weight : base.weight,
+        modes: ov.modes && ov.modes.length > 0 ? ov.modes : base.modes,
+      };
+    })
+    .sort((a, b) => {
+      if (a.weight !== b.weight) return a.weight - b.weight;
+      return a.name.localeCompare(b.name);
+    });
+}
+
+function appsForMode(mode: Mode): AppItem[] {
+  return resolvedApps().filter((a) => !a.modes || a.modes.length === 0 || a.modes.includes(mode));
+}
+
+function effectiveDockLimits(): { maxPinned: number; recentCount: number } {
+  const maxPinned = state.prefs.dockMaxPinned > 0 ? state.prefs.dockMaxPinned : state.config.dockMaxPinned || 8;
+  const recentCount = state.prefs.dockRecentCount >= 0 ? state.prefs.dockRecentCount : state.config.dockRecentCount ?? 3;
+  return { maxPinned, recentCount };
+}
+
+function computeDock(): { pinned: AppItem[]; recent: AppItem[] } {
+  const modeApps = appsForMode(state.prefs.mode);
+  const { maxPinned, recentCount } = effectiveDockLimits();
+
+  const included = modeApps.filter((a) => a.dock === "include");
+  const autoApps = modeApps.filter((a) => a.dock === "auto");
+
+  const pinned = (included.length > 0 ? included : autoApps).slice(0, maxPinned);
+  const pinnedIds = new Set(pinned.map((a) => a.id));
+
+  const recent: AppItem[] = [];
+  if (recentCount > 0) {
+    const byId = new Map(modeApps.map((a) => [a.id, a]));
+    const byUrl = new Map(modeApps.map((a) => [a.url, a]));
+    for (const h of historyEntries) {
+      const app = (h.appId ? byId.get(h.appId) : undefined) || byUrl.get(h.url);
+      if (!app || app.dock === "exclude" || pinnedIds.has(app.id)) continue;
+      if (recent.some((r) => r.id === app.id)) continue;
+      recent.push(app);
+      if (recent.length >= recentCount) break;
+    }
+  }
+
+  return { pinned, recent };
+}
+
 // --- Rendering ---
 
 function renderAll(): void {
   renderClockAndDate();
   renderModeButtons();
   void renderWallpaper();
-  renderWeatherAndBrief();
+  renderWeatherAndAmbient();
   renderMediaPill();
   renderDock();
   renderAuthButton();
@@ -147,23 +257,37 @@ function activeWallpaper(): WallpaperItem {
 async function renderWallpaper(): Promise<void> {
   const wall = activeWallpaper();
   const isMobile = window.matchMedia("(max-width: 720px)").matches;
-  document.documentElement.style.setProperty("--scene-focal", isMobile ? wall.focalMobile : wall.focalDesktop);
-  document.documentElement.dataset.tone = wall.tone;
+  const root = document.documentElement;
+
+  root.style.setProperty("--scene-focal", isMobile ? wall.focalMobile : wall.focalDesktop);
+
+  const effectiveTone: Tone =
+    state.prefs.toneOverride === "dark" || state.prefs.toneOverride === "light"
+      ? state.prefs.toneOverride
+      : wall.tone;
+  root.dataset.tone = effectiveTone;
+
+  const baseTop = wall.clockTop ?? 15;
+  const adjustedTop = Math.max(4, Math.min(34, baseTop + (state.prefs.clockOffset || 0)));
+  root.style.setProperty("--clock-top", `${adjustedTop}vh`);
+  root.style.setProperty("--clock-scale", String((state.prefs.clockScale || 100) / 100));
+  root.dataset.clockDepth = String(state.prefs.clockDepth !== false);
+  root.dataset.clockFade = String(state.prefs.clockFade !== false);
 
   const isNight = shouldApplyNightDim();
-  document.documentElement.dataset.night = isNight ? "true" : "false";
+  root.dataset.night = isNight ? "true" : "false";
 
   const themeColor = isNight ? "#0b111b" : wall.themeColor;
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) metaTheme.setAttribute("content", themeColor);
-  saveBootHint(wall.tone, themeColor, state.prefs.clockStyle);
+  saveBootHint(effectiveTone, themeColor, state.prefs.clockStyle || "oswald", state.prefs.clockDepth !== false, state.prefs.clockFade !== false);
 
-  const bgSrc = wall.source === "immich" ? await resolveProtectedImageUrl(wall.bgUrl) : wall.bgUrl;
+  const bgSrc = wall.source === "immich" || wall.source === "folder" ? await resolveProtectedImageUrl(wall.bgUrl) : wall.bgUrl;
   if (bgSrc && elSceneBg.getAttribute("src") !== bgSrc) {
     elSceneBg.src = bgSrc;
   }
 
-  if (wall.fgUrl) {
+  if (wall.fgUrl && state.prefs.clockDepth !== false) {
     elSceneFg.classList.remove("hidden");
     if (elSceneFg.getAttribute("src") !== wall.fgUrl) {
       elSceneFg.src = wall.fgUrl;
@@ -172,16 +296,6 @@ async function renderWallpaper(): Promise<void> {
     elSceneFg.classList.add("hidden");
     elSceneFg.removeAttribute("src");
   }
-
-  // Quietly pre-cache next Immich photo in browser CacheStorage if available
-  if (!isExtensionContext() && "caches" in window && wall.source === "immich") {
-    const immichList = allWallpapers().filter((w) => w.source === "immich");
-    const idx = immichList.findIndex((w) => w.id === wall.id);
-    const next = immichList[(idx + 1) % immichList.length];
-    if (next && next.bgUrl) {
-      void fetch(next.bgUrl).catch(() => {});
-    }
-  }
 }
 
 function shouldApplyNightDim(): boolean {
@@ -189,10 +303,7 @@ function shouldApplyNightDim(): boolean {
   const hour = new Date().getHours();
   const start = state.config.nightStartHour ?? 22;
   const end = state.config.nightEndHour ?? 6;
-  if (start > end) {
-    return hour >= start || hour < end;
-  }
-  return hour >= start && hour < end;
+  return start > end ? hour >= start || hour < end : hour >= start && hour < end;
 }
 
 function renderClockAndDate(): void {
@@ -215,8 +326,7 @@ function renderClockAndDate(): void {
     month: "short",
   }).format(now);
 
-  const isNight = shouldApplyNightDim();
-  document.documentElement.dataset.night = isNight ? "true" : "false";
+  document.documentElement.dataset.night = shouldApplyNightDim() ? "true" : "false";
 }
 
 function startClockTicker(): void {
@@ -236,7 +346,7 @@ function renderModeButtons(): void {
   elModeWork.setAttribute("aria-selected", mode === "work" ? "true" : "false");
 }
 
-function renderWeatherAndBrief(): void {
+function renderWeatherAndAmbient(): void {
   if (state.weather) {
     elWeatherSep.classList.remove("hidden");
     elWeather.classList.remove("hidden");
@@ -247,11 +357,18 @@ function renderWeatherAndBrief(): void {
     elWeather.classList.add("hidden");
   }
 
-  if (state.ambientBrief?.text) {
-    elBrief.textContent = state.ambientBrief.text;
-    elBrief.classList.remove("hidden");
+  const pills = state.ambientPills || [];
+  if (pills.length > 0) {
+    elAmbientPills.innerHTML = "";
+    for (const p of pills) {
+      const chip = document.createElement("span");
+      chip.className = p.tone === "warn" ? "ambient-chip warn" : "ambient-chip";
+      chip.textContent = p.text;
+      elAmbientPills.append(chip);
+    }
+    elAmbientPills.classList.remove("hidden");
   } else {
-    elBrief.classList.add("hidden");
+    elAmbientPills.classList.add("hidden");
   }
 }
 
@@ -267,42 +384,21 @@ function renderMediaPill(): void {
 }
 
 function renderAuthButton(): void {
-  if (needsAuth && !isExtensionContext()) {
-    elAuthBtn.classList.remove("hidden");
-  } else {
-    elAuthBtn.classList.add("hidden");
-  }
-}
-
-function visibleAppsForMode(mode: Mode): AppItem[] {
-  const hidden = new Set(state.prefs.hiddenIds || []);
-  return (state.apps || []).filter((a) => {
-    if (hidden.has(a.id)) return false;
-    if (!a.modes || a.modes.length === 0) return true;
-    return a.modes.includes(mode);
-  });
-}
-
-function dockApps(): AppItem[] {
-  const apps = visibleAppsForMode(state.prefs.mode);
-  const pinned = state.prefs.pinnedIds || [];
-  if (pinned.length > 0) {
-    const byId = new Map(apps.map((a) => [a.id, a]));
-    const ordered = pinned.map((id) => byId.get(id)).filter((a): a is AppItem => Boolean(a));
-    if (ordered.length > 0) return ordered;
-  }
-  const flagged = apps.filter((a) => a.dock);
-  return flagged.length > 0 ? flagged.slice(0, 10) : apps.slice(0, 8);
+  elAuthBtn.classList.toggle("hidden", !(needsAuth && !isExtensionContext()));
 }
 
 function renderDock(): void {
-  const items = dockApps();
+  const { pinned, recent } = computeDock();
   elDock.innerHTML = "";
-  for (const app of items) {
+
+  const addDockItem = (app: AppItem, isRecent: boolean) => {
     const a = document.createElement("a");
-    a.className = "dock-item";
+    a.className = isRecent ? "dock-item recent" : "dock-item";
     a.href = app.url;
     a.title = app.bang ? `${app.name} (!${app.bang})` : app.name;
+    a.addEventListener("click", () => {
+      trackLaunch({ url: app.url, appId: app.id, title: app.name, iconUrl: app.iconUrl });
+    });
 
     const img = document.createElement("img");
     img.className = "dock-icon";
@@ -322,9 +418,27 @@ function renderDock(): void {
       dot.title = app.status === "down" ? "Service down" : "Service degraded";
       a.append(dot);
     }
-
     elDock.append(a);
+  };
+
+  for (const app of pinned) addDockItem(app, false);
+  if (pinned.length > 0 && recent.length > 0) {
+    const sep = document.createElement("span");
+    sep.className = "dock-sep";
+    sep.setAttribute("aria-hidden", "true");
+    elDock.append(sep);
   }
+  for (const app of recent) addDockItem(app, true);
+}
+
+function trackLaunch(info: { url: string; appId?: string; title?: string; iconUrl?: string }): void {
+  historyEntries = recordVisit(historyEntries, info);
+  renderDock();
+}
+
+function openDestination(info: { url: string; appId?: string; title?: string; iconUrl?: string }): void {
+  trackLaunch(info);
+  window.location.href = info.url;
 }
 
 function applyIconSrc(img: HTMLImageElement, iconUrl: string): void {
@@ -366,6 +480,8 @@ async function syncFromServer(): Promise<void> {
       ...res.state,
       prefs: keepLocalPrefs ? state.prefs : res.state.prefs,
     };
+    historyEntries = mergeHistory(historyEntries, state.history || []);
+    saveLocalHistory(historyEntries);
     saveCachedState(state);
     renderAll();
     if (activeSheet === "apps") renderAppsSheet();
@@ -388,174 +504,388 @@ function updatePrefs(patch: Partial<Prefs>): void {
       state.prefs = saved;
       saveLocalPrefs(saved, false);
     }
-  }, 450);
+  }, 420);
 }
 
-// --- Unified Command Bar ---
+// --- Inline Bang / Command Chip ---
+
+function setActiveChip(chip: ActiveChip): void {
+  activeChip = chip;
+  if (!chip) {
+    elActiveChip.classList.add("hidden");
+    elActiveChipIcon.classList.add("hidden");
+    elCmdPrefix.classList.remove("hidden");
+    elCmdInput.placeholder = "Search, type a URL, or !bang";
+    return;
+  }
+
+  elCmdPrefix.classList.add("hidden");
+  elActiveChip.classList.remove("hidden");
+  elActiveChipIcon.classList.add("hidden");
+
+  switch (chip.kind) {
+    case "bang":
+      elActiveChipLabel.textContent = chip.bang.name;
+      elCmdInput.placeholder = chip.bang.urlTemplate.includes("{query}") ? `Search ${chip.bang.name}` : `Press Enter to open ${chip.bang.name}`;
+      if (chip.bang.iconUrl) {
+        elActiveChipIcon.classList.remove("hidden");
+        applyIconSrc(elActiveChipIcon, chip.bang.iconUrl);
+      }
+      break;
+    case "command":
+      elActiveChipLabel.textContent = chip.cmd.name;
+      elCmdInput.placeholder = chip.cmd.placeholder || `Run ${chip.cmd.name}`;
+      break;
+    case "save":
+      elActiveChipLabel.textContent = "Save Bookmark";
+      elCmdInput.placeholder = "Paste URL to save";
+      break;
+    case "ai":
+      elActiveChipLabel.textContent = "Ask AI";
+      elCmdInput.placeholder = "Ask a quick question";
+      break;
+    case "scene":
+      elActiveChipLabel.textContent = "Scene";
+      elCmdInput.placeholder = "Filter Home Assistant scenes";
+      break;
+  }
+}
+
+function maybePromotePrefixToChip(): boolean {
+  if (activeChip) return false;
+  const raw = elCmdInput.value;
+
+  if (raw === "? ") {
+    elCmdInput.value = "";
+    setActiveChip({ kind: "ai" });
+    return true;
+  }
+  if (raw === "> " && state.config.actionsEnabled) {
+    elCmdInput.value = "";
+    setActiveChip({ kind: "scene" });
+    return true;
+  }
+  if (raw.toLowerCase() === "!save " && state.config.bookmarksEnabled) {
+    elCmdInput.value = "";
+    setActiveChip({ kind: "save" });
+    return true;
+  }
+
+  // Check declarative custom commands
+  if (raw.endsWith(" ")) {
+    const token = raw.trim().toLowerCase();
+    const cmd = (state.commands || []).find((c) => c.trigger.toLowerCase() === token);
+    if (cmd) {
+      elCmdInput.value = "";
+      setActiveChip({ kind: "command", cmd });
+      return true;
+    }
+    // Check bangs (e.g. "!g " or "!gmap " or "!k ")
+    if (token.startsWith("!") && token.length > 1) {
+      const trig = token.slice(1);
+      const found = (state.bangs || []).find((b) => b.trigger.toLowerCase() === trig);
+      if (found) {
+        elCmdInput.value = "";
+        setActiveChip({ kind: "bang", bang: found });
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// --- Unified Omnibox Suggestions ---
 
 function updateCommandUI(): void {
+  maybePromotePrefixToChip();
   const raw = elCmdInput.value;
   const trimmed = raw.trim();
   selectedSuggestionIndex = 0;
+
+  if (activeChip) {
+    handleChippedSuggestions(trimmed);
+    return;
+  }
 
   if (!trimmed) {
     elCmdHint.classList.add("hidden");
     elCmdPanel.classList.add("hidden");
     currentSuggestions = [];
-    setPrefixSearchIcon();
     return;
   }
 
-  // LLM ask mode: ? query
+  // Visual bang directory when typing "!"
+  if (trimmed.startsWith("!")) {
+    const partial = trimmed.slice(1).toLowerCase();
+    const items: Suggestion[] = [];
+    if (state.config.bookmarksEnabled && "save".startsWith(partial)) {
+      items.push({
+        title: "Save Bookmark",
+        subtitle: "Save a link to your bookmarks",
+        badge: "!save",
+        glyph: "+",
+        run: () => {
+          elCmdInput.value = "";
+          setActiveChip({ kind: "save" });
+          elCmdInput.focus();
+          updateCommandUI();
+        },
+      });
+    }
+    for (const cmd of state.commands || []) {
+      const t = cmd.trigger.replace(/^!/, "").toLowerCase();
+      if (!partial || t.startsWith(partial) || cmd.name.toLowerCase().includes(partial)) {
+        items.push({
+          title: cmd.name,
+          subtitle: "Custom command",
+          badge: cmd.trigger,
+          glyph: "⌘",
+          run: () => {
+            elCmdInput.value = "";
+            setActiveChip({ kind: "command", cmd });
+            elCmdInput.focus();
+            updateCommandUI();
+          },
+        });
+      }
+    }
+    for (const b of state.bangs || []) {
+      if (!partial || b.trigger.startsWith(partial) || b.name.toLowerCase().includes(partial)) {
+        items.push({
+          title: b.name,
+          subtitle: hostFromUrl(b.urlTemplate),
+          badge: `!${b.trigger}`,
+          iconUrl: b.iconUrl,
+          glyph: b.iconUrl ? undefined : "!",
+          run: () => {
+            elCmdInput.value = "";
+            setActiveChip({ kind: "bang", bang: b });
+            elCmdInput.focus();
+            updateCommandUI();
+          },
+        });
+      }
+      if (items.length >= 8) break;
+    }
+    elCmdHint.textContent = "Bang";
+    elCmdHint.classList.remove("hidden");
+    currentSuggestions = items;
+    renderSuggestions();
+    return;
+  }
+
+  if (trimmed.startsWith(">") && state.config.actionsEnabled) {
+    const q = trimmed.slice(1).trim();
+    elCmdHint.textContent = "Scene";
+    elCmdHint.classList.remove("hidden");
+    currentSuggestions = filterScenes(q, state.scenes || []).map((s) => ({
+      title: s.name,
+      subtitle: s.id,
+      badge: "Run",
+      glyph: ">",
+      run: () => void runScene(s),
+    }));
+    renderSuggestions();
+    return;
+  }
+
   if (trimmed.startsWith("?")) {
-    elCmdPrefix.textContent = "?";
-    elCmdHint.textContent = state.config.llmEnabled ? "Ask AI" : "LLM off";
+    elCmdHint.textContent = state.config.aiEnabled ? "Enter to ask" : "AI off";
     elCmdHint.classList.remove("hidden");
     elCmdPanel.classList.add("hidden");
     currentSuggestions = [];
     return;
   }
 
-  // HA scene mode: > scene
-  if (trimmed.startsWith(">")) {
-    elCmdPrefix.textContent = ">";
-    elCmdHint.textContent = "Scene";
+  // --- Standard Omnibox Ranking (Direct URL / Apps / History -> Search -> Secondary AI) ---
+  const direct = parseDirectURL(trimmed);
+  const suggestions: Suggestion[] = [];
+  const seenUrls = new Set<string>();
+
+  if (direct) {
+    elCmdHint.textContent = "Open URL";
     elCmdHint.classList.remove("hidden");
-    const q = trimmed.slice(1).trim();
-    const matches = filterScenes(q, state.scenes || []);
-    currentSuggestions = matches.map((s) => ({
+    seenUrls.add(direct.url);
+    suggestions.push({
+      title: direct.display,
+      subtitle: direct.url,
+      badge: "Open",
+      glyph: "↗",
+      run: () => openDestination({ url: direct.url, title: direct.display }),
+    });
+    if (state.config.bookmarksEnabled) {
+      suggestions.push({
+        title: "Save to bookmarks",
+        subtitle: direct.display,
+        badge: "!save",
+        glyph: "+",
+        run: () => void runBookmarkSave(direct.url),
+      });
+    }
+  } else {
+    elCmdHint.classList.add("hidden");
+  }
+
+  // Merge scored apps and frecency visited history
+  const matchedApps = filterApps(trimmed, appsForMode(state.prefs.mode));
+  const matchedHistory = rankHistory(trimmed, historyEntries);
+
+  type RankedHit = { score: number; suggestion: Suggestion; url: string };
+  const hits: RankedHit[] = [];
+
+  for (const { app, score } of matchedApps) {
+    hits.push({
+      score: score + 10, // Slight preference for discovered apps on ties
+      url: app.url,
+      suggestion: {
+        title: app.name,
+        subtitle: app.description || app.group,
+        badge: app.bang ? `!${app.bang}` : app.group,
+        iconUrl: app.iconUrl,
+        run: () => openDestination({ url: app.url, appId: app.id, title: app.name, iconUrl: app.iconUrl }),
+      },
+    });
+  }
+
+  for (const { entry, score } of matchedHistory) {
+    hits.push({
+      score,
+      url: entry.url,
+      suggestion: {
+        title: entry.title || entry.host,
+        subtitle: entry.host || entry.url,
+        badge: "Visited",
+        iconUrl: entry.iconUrl,
+        glyph: entry.iconUrl ? undefined : "↺",
+        run: () => openDestination({ url: entry.url, appId: entry.appId, title: entry.title, iconUrl: entry.iconUrl }),
+      },
+    });
+  }
+
+  hits.sort((a, b) => b.score - a.score);
+  for (const h of hits) {
+    if (seenUrls.has(h.url)) continue;
+    seenUrls.add(h.url);
+    suggestions.push(h.suggestion);
+    if (suggestions.length >= 6) break;
+  }
+
+  // Default search engine row (placed first when nothing matched, otherwise right after local hits)
+  const searchRow: Suggestion = {
+    title: `Search for "${trimmed}"`,
+    subtitle: hostFromUrl(state.config.searchUrl),
+    badge: "Search",
+    glyph: "⌕",
+    run: () => {
+      window.location.href = buildSearchURL(state.config.searchUrl, trimmed);
+    },
+  };
+  suggestions.push(searchRow);
+
+  // Secondary AI footer (strictly last, never primary)
+  const aiRow: Suggestion | null =
+    state.config.aiEnabled && !direct
+      ? {
+          title: `Ask AI about "${trimmed}"`,
+          subtitle: "Secondary assistant",
+          badge: "⌘↵",
+          glyph: "?",
+          secondary: true,
+          run: () => void runAIAsk(trimmed),
+        }
+      : null;
+
+  if (aiRow) suggestions.push(aiRow);
+
+  currentSuggestions = suggestions;
+  renderSuggestions();
+
+  // Async enrichment: browser history (extension opt-in) + bookmark plugin search
+  if (trimmed.length >= 2) {
+    if (asyncSearchTimer !== null) window.clearTimeout(asyncSearchTimer);
+    asyncSearchTimer = window.setTimeout(async () => {
+      if (elCmdInput.value.trim() !== trimmed || activeChip) return;
+
+      const [extHist, bms] = await Promise.all([
+        searchBrowserHistory(trimmed),
+        state.config.bookmarksEnabled && trimmed.length >= 3 ? searchBookmarks(trimmed) : Promise.resolve([]),
+      ]);
+      if (elCmdInput.value.trim() !== trimmed || activeChip) return;
+
+      const extras: Suggestion[] = [];
+      for (const h of extHist) {
+        if (seenUrls.has(h.url)) continue;
+        seenUrls.add(h.url);
+        extras.push({
+          title: h.title,
+          subtitle: h.host,
+          badge: "History",
+          glyph: "↺",
+          run: () => openDestination({ url: h.url, title: h.title }),
+        });
+        if (extras.length >= 3) break;
+      }
+      for (const bm of bms) {
+        if (seenUrls.has(bm.url)) continue;
+        seenUrls.add(bm.url);
+        extras.push({
+          title: bm.title,
+          subtitle: hostFromUrl(bm.url),
+          badge: "Bookmark",
+          glyph: "★",
+          run: () => openDestination({ url: bm.url, title: bm.title }),
+        });
+        if (extras.length >= 5) break;
+      }
+
+      if (extras.length > 0) {
+        const tailCount = aiRow ? 2 : 1;
+        currentSuggestions = [
+          ...suggestions.slice(0, suggestions.length - tailCount),
+          ...extras,
+          ...suggestions.slice(suggestions.length - tailCount),
+        ];
+        renderSuggestions();
+      }
+    }, 180);
+  }
+}
+
+function handleChippedSuggestions(trimmed: string): void {
+  if (!activeChip) return;
+  elCmdHint.classList.add("hidden");
+
+  if (activeChip.kind === "scene") {
+    currentSuggestions = filterScenes(trimmed, state.scenes || []).map((s) => ({
       title: s.name,
       subtitle: s.id,
       badge: "Run",
-      run: () => void runHAScene(s),
+      glyph: ">",
+      run: () => void runScene(s),
     }));
     renderSuggestions();
     return;
   }
 
-  // Direct URL paste or !save <url> for Karakeep
-  if (trimmed.toLowerCase().startsWith("!save ") || isDirectURL(trimmed)) {
-    const urlToSave = trimmed.toLowerCase().startsWith("!save ") ? trimmed.slice(6).trim() : trimmed;
-    setPrefixSearchIcon();
-    elCmdHint.textContent = state.config.karakeepEnabled ? "Save or Open" : "Open URL";
-    elCmdHint.classList.remove("hidden");
-    const items: Suggestion[] = [];
-    if (state.config.karakeepEnabled && isDirectURL(urlToSave)) {
-      items.push({
-        title: "Save to Karakeep",
-        subtitle: urlToSave,
-        badge: "!save",
-        run: () => void runKarakeepSave(urlToSave),
-      });
-    }
-    if (isDirectURL(urlToSave)) {
-      items.push({
-        title: "Open link",
-        subtitle: urlToSave,
+  if (activeChip.kind === "bang") {
+    const bang = activeChip.bang;
+    const targetUrl = buildBangURL(bang, trimmed);
+    currentSuggestions = [
+      {
+        title: trimmed ? `${bang.name}: ${trimmed}` : `Open ${bang.name}`,
+        subtitle: hostFromUrl(targetUrl),
         badge: "Enter",
-        run: () => {
-          window.location.href = urlToSave;
-        },
-      });
-    }
-    currentSuggestions = items;
+        iconUrl: bang.iconUrl,
+        glyph: bang.iconUrl ? undefined : "↗",
+        run: () => openDestination({ url: targetUrl, title: trimmed ? `${bang.name}: ${trimmed}` : bang.name, iconUrl: bang.iconUrl }),
+      },
+    ];
     renderSuggestions();
     return;
   }
 
-  // Client-side !bang
-  if (trimmed.startsWith("!")) {
-    elCmdPrefix.textContent = "!";
-    const parsed = parseBang(trimmed, state.bangs || []);
-    if (parsed) {
-      elCmdHint.textContent = parsed.bang.name;
-      elCmdHint.classList.remove("hidden");
-      currentSuggestions = [
-        {
-          title: parsed.query ? `${parsed.bang.name}: ${parsed.query}` : `Open ${parsed.bang.name}`,
-          subtitle: parsed.targetUrl,
-          badge: `!${parsed.bang.trigger}`,
-          run: () => {
-            window.location.href = parsed.targetUrl;
-          },
-        },
-      ];
-    } else {
-      const partial = trimmed.slice(1).toLowerCase();
-      elCmdHint.textContent = "Bang";
-      elCmdHint.classList.remove("hidden");
-      currentSuggestions = (state.bangs || [])
-        .filter((b) => b.trigger.startsWith(partial) || b.name.toLowerCase().includes(partial))
-        .slice(0, 6)
-        .map((b) => ({
-          title: b.name,
-          subtitle: b.urlTemplate,
-          badge: `!${b.trigger}`,
-          run: () => {
-            elCmdInput.value = `!${b.trigger} `;
-            elCmdInput.focus();
-            updateCommandUI();
-          },
-        }));
-    }
-    renderSuggestions();
-    return;
-  }
-
-  // Standard fuzzy app search + optional Karakeep / LLM fallback
-  setPrefixSearchIcon();
-  elCmdHint.classList.add("hidden");
-  const matchedApps = filterApps(trimmed, visibleAppsForMode(state.prefs.mode));
-  const suggestions: Suggestion[] = matchedApps.map((app) => ({
-    title: app.name,
-    subtitle: app.description || app.group,
-    badge: app.bang ? `!${app.bang}` : app.group,
-    iconUrl: app.iconUrl,
-    run: () => {
-      window.location.href = app.url;
-    },
-  }));
-
-  if (matchedApps.length === 0 && state.config.llmEnabled && trimmed.length >= 3) {
-    suggestions.push({
-      title: `Find app or scene for "${trimmed}"`,
-      subtitle: "Smart match",
-      badge: "AI",
-      run: () => void runLLMMatch(trimmed),
-    });
-  }
-
-  suggestions.push({
-    title: `Search for "${trimmed}"`,
-    subtitle: hostFromUrl(state.config.searchUrl),
-    badge: "Search",
-    run: () => {
-      window.location.href = buildSearchURL(state.config.searchUrl, trimmed);
-    },
-  });
-
-  currentSuggestions = suggestions;
-  renderSuggestions();
-
-  // Optional async Karakeep bookmark search when enabled
-  if (state.config.karakeepEnabled && trimmed.length >= 3) {
-    if (karakeepSearchTimer !== null) window.clearTimeout(karakeepSearchTimer);
-    karakeepSearchTimer = window.setTimeout(async () => {
-      if (elCmdInput.value.trim() !== trimmed) return;
-      const bookmarks = await searchKarakeep(trimmed);
-      if (elCmdInput.value.trim() !== trimmed || bookmarks.length === 0) return;
-      const bmItems: Suggestion[] = bookmarks.slice(0, 3).map((bm) => ({
-        title: bm.title,
-        subtitle: bm.url,
-        badge: "Bookmark",
-        run: () => {
-          window.location.href = bm.url;
-        },
-      }));
-      currentSuggestions = [...suggestions.slice(0, -1), ...bmItems, suggestions[suggestions.length - 1]];
-      renderSuggestions();
-    }, 280);
-  }
+  elCmdPanel.classList.add("hidden");
+  currentSuggestions = [];
 }
 
 function renderSuggestions(): void {
@@ -569,7 +899,10 @@ function renderSuggestions(): void {
   currentSuggestions.forEach((item, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = idx === selectedSuggestionIndex ? "suggestion-row active" : "suggestion-row";
+    const classes = ["suggestion-row"];
+    if (idx === selectedSuggestionIndex) classes.push("active");
+    if (item.secondary) classes.push("secondary");
+    btn.className = classes.join(" ");
     btn.setAttribute("role", "option");
 
     if (item.iconUrl) {
@@ -578,6 +911,11 @@ function renderSuggestions(): void {
       img.alt = "";
       applyIconSrc(img, item.iconUrl);
       btn.append(img);
+    } else if (item.glyph) {
+      const g = document.createElement("span");
+      g.className = "suggestion-glyph";
+      g.textContent = item.glyph;
+      btn.append(g);
     }
 
     const main = document.createElement("span");
@@ -606,44 +944,62 @@ function renderSuggestions(): void {
   });
 }
 
-function setPrefixSearchIcon(): void {
-  elCmdPrefix.innerHTML = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>`;
-}
-
 async function handleCommandSubmit(e: Event): Promise<void> {
   e.preventDefault();
   const trimmed = elCmdInput.value.trim();
+
+  if (activeChip) {
+    if (activeChip.kind === "bang") {
+      const targetUrl = buildBangURL(activeChip.bang, trimmed);
+      openDestination({
+        url: targetUrl,
+        title: trimmed ? `${activeChip.bang.name}: ${trimmed}` : activeChip.bang.name,
+        iconUrl: activeChip.bang.iconUrl,
+      });
+      return;
+    }
+    if (activeChip.kind === "ai") {
+      if (trimmed) void runAIAsk(trimmed);
+      return;
+    }
+    if (activeChip.kind === "save") {
+      const d = parseDirectURL(trimmed);
+      if (d) await runBookmarkSave(d.url);
+      return;
+    }
+    if (activeChip.kind === "scene") {
+      currentSuggestions[selectedSuggestionIndex]?.run();
+      return;
+    }
+    if (activeChip.kind === "command") {
+      await runCustomCommand(activeChip.cmd, trimmed);
+      return;
+    }
+  }
+
   if (!trimmed) return;
 
   if (trimmed.startsWith("?")) {
     const q = trimmed.slice(1).trim();
-    if (q) void runLLMAsk(q);
-    return;
-  }
-
-  if (trimmed.startsWith(">")) {
-    if (currentSuggestions.length > 0) {
-      currentSuggestions[selectedSuggestionIndex]?.run();
-    }
+    if (q) void runAIAsk(q);
     return;
   }
 
   if (trimmed.toLowerCase().startsWith("!save ")) {
-    const urlToSave = trimmed.slice(6).trim();
-    if (isDirectURL(urlToSave)) {
-      await runKarakeepSave(urlToSave);
+    const d = parseDirectURL(trimmed.slice(6).trim());
+    if (d) {
+      await runBookmarkSave(d.url);
       return;
     }
   }
 
   const bang = parseBang(trimmed, state.bangs || []);
   if (bang) {
-    window.location.href = bang.targetUrl;
-    return;
-  }
-
-  if (isDirectURL(trimmed)) {
-    window.location.href = trimmed;
+    openDestination({
+      url: bang.targetUrl,
+      title: bang.query ? `${bang.bang.name}: ${bang.query}` : bang.bang.name,
+      iconUrl: bang.bang.iconUrl,
+    });
     return;
   }
 
@@ -655,16 +1011,22 @@ async function handleCommandSubmit(e: Event): Promise<void> {
     }
   }
 
+  const direct = parseDirectURL(trimmed);
+  if (direct) {
+    openDestination({ url: direct.url, title: direct.display });
+    return;
+  }
+
   window.location.href = buildSearchURL(state.config.searchUrl, trimmed);
 }
 
-async function runLLMAsk(query: string, forceRequest = false): Promise<void> {
-  if (!forceRequest && !state.config.llmEnabled) {
-    showToast("LLM is not configured on the server");
+async function runAIAsk(query: string, forceRequest = false): Promise<void> {
+  if (!forceRequest && !state.config.aiEnabled) {
+    showToast("AI plugin is not configured");
     return;
   }
-  if (llmAbort) llmAbort.abort();
-  llmAbort = new AbortController();
+  if (aiAbort) aiAbort.abort();
+  aiAbort = new AbortController();
 
   elCmdPanel.classList.add("hidden");
   elLLMCard.classList.remove("hidden");
@@ -673,59 +1035,55 @@ async function runLLMAsk(query: string, forceRequest = false): Promise<void> {
 
   try {
     let full = "";
-    await streamLLMAsk(
+    await streamAIAsk(
       query,
       (delta) => {
         full += delta;
-        elLLMBody.textContent = full;
+        renderFormattedAnswer(elLLMBody, full);
       },
-      llmAbort.signal
+      aiAbort.signal
     );
     if (!full.trim()) {
       elLLMBody.textContent = "No answer returned.";
     }
   } catch (err) {
     if ((err as Error).name !== "AbortError") {
-      elLLMBody.textContent = "Could not reach the assistant right now.";
+      elLLMBody.textContent = "Assistant is unavailable right now.";
     }
   }
 }
 
-async function runLLMMatch(query: string): Promise<void> {
-  showToast("Matching request");
-  const res = await matchLLMIntent(query);
-  if (res.kind === "app" && res.id) {
-    const app = state.apps.find((a) => a.id === res.id);
-    if (app) {
-      window.location.href = app.url;
-      return;
+function renderFormattedAnswer(container: HTMLElement, text: string): void {
+  container.innerHTML = "";
+  const parts = text.split(/(`[^`]+`)/g);
+  for (const part of parts) {
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      const code = document.createElement("code");
+      code.textContent = part.slice(1, -1);
+      container.append(code);
+    } else {
+      container.append(document.createTextNode(part));
     }
   }
-  if (res.kind === "scene" && res.id) {
-    const scene = state.scenes.find((s) => s.id === res.id);
-    if (scene) {
-      await runHAScene(scene);
-      return;
-    }
-  }
-  showToast("No matching app or scene found");
 }
 
-async function runKarakeepSave(url: string): Promise<void> {
-  const ok = await saveKarakeepUrl(url);
+async function runBookmarkSave(url: string): Promise<void> {
+  const ok = await saveBookmarkUrl(url);
   if (ok) {
     elCmdInput.value = "";
+    setActiveChip(null);
     updateCommandUI();
-    showToast("Saved to Karakeep");
+    showToast("Saved bookmark");
   } else {
     showToast("Could not save link");
   }
 }
 
-async function runHAScene(scene: SceneItem): Promise<void> {
-  const ok = await triggerHAScene(scene.id);
+async function runScene(scene: SceneItem): Promise<void> {
+  const ok = await triggerScene(scene.id);
   if (ok) {
     elCmdInput.value = "";
+    setActiveChip(null);
     updateCommandUI();
     showToast(`Activated ${scene.name}`);
   } else {
@@ -733,7 +1091,19 @@ async function runHAScene(scene: SceneItem): Promise<void> {
   }
 }
 
-// --- Sheets (All Apps, Scratchpad, Settings) ---
+async function runCustomCommand(cmd: CommandMeta, query: string): Promise<void> {
+  const res = await executeCustomCommand(cmd.id, query);
+  if (res.ok) {
+    elCmdInput.value = "";
+    setActiveChip(null);
+    updateCommandUI();
+    showToast(res.toast || cmd.toast || `${cmd.name} done`);
+  } else {
+    showToast(`Could not run ${cmd.name}`);
+  }
+}
+
+// --- Sheets (All Apps + Inline Overrides, Scratchpad, Settings) ---
 
 function openSheet(kind: "apps" | "notes" | "settings"): void {
   activeSheet = kind;
@@ -746,6 +1116,7 @@ function openSheet(kind: "apps" | "notes" | "settings"): void {
 
 function closeSheet(): void {
   activeSheet = null;
+  editingAppId = null;
   elSheetBackdrop.classList.add("hidden");
   elSheet.classList.add("hidden");
   elSheetBody.innerHTML = "";
@@ -755,16 +1126,15 @@ function renderAppsSheet(): void {
   elSheetTitle.textContent = `All apps (${state.prefs.mode === "work" ? "Work" : "Chill"})`;
   elSheetBody.innerHTML = "";
 
-  const apps = visibleAppsForMode(state.prefs.mode);
+  const apps = appsForMode(state.prefs.mode);
   if (apps.length === 0) {
     const p = document.createElement("p");
     p.style.color = "var(--text-secondary)";
-    p.textContent = "No services discovered yet. Add HTTPRoute or Ingress resources in Kubernetes to populate this grid.";
+    p.textContent = "No services discovered yet. Configure Kubernetes, Docker, or static apps in veranda.yaml.";
     elSheetBody.append(p);
     return;
   }
 
-  const pinnedSet = new Set(state.prefs.pinnedIds.length > 0 ? state.prefs.pinnedIds : dockApps().map((a) => a.id));
   const groups = new Map<string, AppItem[]>();
   for (const app of apps) {
     const g = app.group || "Apps";
@@ -785,9 +1155,15 @@ function renderAppsSheet(): void {
     grid.className = "apps-grid";
 
     for (const app of groupApps) {
+      const wrap = document.createElement("div");
+      wrap.className = "app-card-wrap";
+
       const card = document.createElement("a");
       card.className = "app-card";
       card.href = app.url;
+      card.addEventListener("click", () => {
+        trackLaunch({ url: app.url, appId: app.id, title: app.name, iconUrl: app.iconUrl });
+      });
 
       const img = document.createElement("img");
       img.className = "dock-icon";
@@ -801,29 +1177,53 @@ function renderAppsSheet(): void {
       name.textContent = app.name;
       const meta = document.createElement("span");
       meta.className = "app-card-meta";
-      meta.textContent = app.bang ? `!${app.bang}` : app.description || "";
+      const tags: string[] = [];
+      if (app.bang) tags.push(`!${app.bang}`);
+      if (app.dock === "include") tags.push("pinned");
+      if (app.dock === "exclude") tags.push("hidden dock");
+      if (app.search === "exclude") tags.push("hidden search");
+      meta.textContent = tags.join(" · ") || app.description || "";
       info.append(name, meta);
 
       const pin = document.createElement("button");
       pin.type = "button";
-      const isPinned = pinnedSet.has(app.id);
-      pin.className = isPinned ? "pin-btn pinned" : "pin-btn";
-      pin.title = isPinned ? "Unpin from dock" : "Pin to dock";
+      const isPinned = app.dock === "include";
+      pin.className = isPinned ? "card-action-btn pinned" : "card-action-btn";
+      pin.title = isPinned ? "Remove dock pin" : "Pin to dock";
       pin.textContent = isPinned ? "★" : "☆";
       pin.addEventListener("click", (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
-        togglePinApp(app.id);
+        setAppOverride(app.id, { dock: isPinned ? "auto" : "include" });
+        renderDock();
         renderAppsSheet();
       });
 
-      card.append(img, info, pin);
+      const editBtn = document.createElement("button");
+      editBtn.type = "button";
+      editBtn.className = "card-action-btn";
+      editBtn.title = "Edit dock, search, and weight";
+      editBtn.textContent = "⚙";
+      editBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        editingAppId = editingAppId === app.id ? null : app.id;
+        renderAppsSheet();
+      });
+
+      card.append(img, info, pin, editBtn);
       if (app.status === "degraded" || app.status === "down") {
         const dot = document.createElement("span");
         dot.className = `status-dot ${app.status}`;
         card.append(dot);
       }
-      grid.append(card);
+      wrap.append(card);
+
+      if (editingAppId === app.id) {
+        wrap.append(renderAppOverrideEditor(app));
+      }
+
+      grid.append(wrap);
     }
 
     section.append(h, grid);
@@ -831,16 +1231,107 @@ function renderAppsSheet(): void {
   }
 }
 
-function togglePinApp(appId: string): void {
-  const current = state.prefs.pinnedIds.length > 0 ? [...state.prefs.pinnedIds] : dockApps().map((a) => a.id);
-  const idx = current.indexOf(appId);
-  if (idx >= 0) {
-    current.splice(idx, 1);
-  } else {
-    current.push(appId);
+function renderAppOverrideEditor(app: AppItem): HTMLElement {
+  const ed = document.createElement("div");
+  ed.className = "app-editor";
+
+  // Dock policy
+  const dockRow = document.createElement("div");
+  dockRow.className = "app-editor-row";
+  const dockLbl = document.createElement("span");
+  dockLbl.textContent = "Dock";
+  const dockSel = document.createElement("select");
+  dockSel.className = "mini-select";
+  for (const [val, label] of [
+    ["auto", "Auto"],
+    ["include", "Pin"],
+    ["exclude", "Exclude"],
+  ] as Array<[DockPolicy, string]>) {
+    const o = document.createElement("option");
+    o.value = val;
+    o.textContent = label;
+    o.selected = app.dock === val;
+    dockSel.append(o);
   }
-  updatePrefs({ pinnedIds: current });
-  renderDock();
+  dockSel.addEventListener("change", () => {
+    setAppOverride(app.id, { dock: dockSel.value as DockPolicy });
+    renderDock();
+    renderAppsSheet();
+  });
+  dockRow.append(dockLbl, dockSel);
+
+  // Search policy
+  const searchRow = document.createElement("div");
+  searchRow.className = "app-editor-row";
+  const searchLbl = document.createElement("span");
+  searchLbl.textContent = "Search";
+  const searchSel = document.createElement("select");
+  searchSel.className = "mini-select";
+  for (const [val, label] of [
+    ["include", "Include"],
+    ["exclude", "Exclude"],
+  ] as Array<[SearchPolicy, string]>) {
+    const o = document.createElement("option");
+    o.value = val;
+    o.textContent = label;
+    o.selected = app.search === val;
+    searchSel.append(o);
+  }
+  searchSel.addEventListener("change", () => {
+    setAppOverride(app.id, { search: searchSel.value as SearchPolicy });
+    renderAppsSheet();
+  });
+  searchRow.append(searchLbl, searchSel);
+
+  // Weight
+  const weightRow = document.createElement("div");
+  weightRow.className = "app-editor-row";
+  const weightLbl = document.createElement("span");
+  weightLbl.textContent = "Weight";
+  const weightIn = document.createElement("input");
+  weightIn.type = "number";
+  weightIn.className = "mini-input";
+  weightIn.style.width = "76px";
+  weightIn.value = String(app.weight);
+  weightIn.addEventListener("change", () => {
+    const w = Number.parseInt(weightIn.value, 10);
+    if (!Number.isNaN(w)) {
+      setAppOverride(app.id, { weight: w });
+      renderDock();
+      renderAppsSheet();
+    }
+  });
+  weightRow.append(weightLbl, weightIn);
+
+  // Reset overrides
+  const resetRow = document.createElement("div");
+  resetRow.className = "app-editor-row";
+  const resetBtn = document.createElement("button");
+  resetBtn.type = "button";
+  resetBtn.className = "btn";
+  resetBtn.style.minHeight = "30px";
+  resetBtn.style.padding = "4px 10px";
+  resetBtn.textContent = "Reset override";
+  resetBtn.addEventListener("click", () => {
+    const next = { ...(state.prefs.appOverrides || {}) };
+    delete next[app.id];
+    updatePrefs({ appOverrides: next });
+    renderDock();
+    renderAppsSheet();
+  });
+  resetRow.append(resetBtn);
+
+  ed.append(dockRow, searchRow, weightRow, resetRow);
+  return ed;
+}
+
+function setAppOverride(appId: string, patch: Partial<AppOverride>): void {
+  const prev = state.prefs.appOverrides?.[appId] || {};
+  const next = {
+    ...(state.prefs.appOverrides || {}),
+    [appId]: { ...prev, ...patch },
+  };
+  updatePrefs({ appOverrides: next });
 }
 
 function renderNotesSheet(): void {
@@ -863,7 +1354,7 @@ async function renderSettingsSheet(): Promise<void> {
   elSheetTitle.textContent = "Settings";
   elSheetBody.innerHTML = "";
 
-  // 0. Extension Sync Config shown first when running inside the browser extension
+  // 0. Extension Sync & Browser History (top of Settings inside extension)
   if (isExtensionContext()) {
     const extCfg = loadExtensionConfig();
     const extBlock = document.createElement("div");
@@ -888,7 +1379,11 @@ async function renderSettingsSheet(): Promise<void> {
     saveExtBtn.className = "btn";
     saveExtBtn.textContent = "Save and sync";
     saveExtBtn.addEventListener("click", async () => {
-      saveExtensionConfig({ serverUrl: srvIn.value, token: tokIn.value });
+      saveExtensionConfig({
+        ...loadExtensionConfig(),
+        serverUrl: srvIn.value,
+        token: tokIn.value,
+      });
       await syncFromServer();
       showToast("Sync configuration saved");
     });
@@ -896,7 +1391,22 @@ async function renderSettingsSheet(): Promise<void> {
     const row = document.createElement("div");
     row.className = "field-row";
     row.append(srvIn, tokIn, saveExtBtn);
-    extBlock.append(extLabel, row);
+
+    const hasPerm = await hasBrowserHistoryPermission();
+    const histToggle = makeToggle("Autocomplete browser history and bookmarks", Boolean(extCfg.browserHistoryEnabled && hasPerm), async (v) => {
+      if (v) {
+        const granted = await requestBrowserHistoryPermission();
+        if (!granted) {
+          showToast("Browser history permission was not granted");
+          void renderSettingsSheet();
+          return;
+        }
+      }
+      saveExtensionConfig({ ...loadExtensionConfig(), browserHistoryEnabled: v });
+      showToast(v ? "Browser history autocomplete enabled" : "Browser history autocomplete disabled");
+    });
+
+    extBlock.append(extLabel, row, histToggle);
     elSheetBody.append(extBlock);
   }
 
@@ -915,7 +1425,7 @@ async function renderSettingsSheet(): Promise<void> {
     btn.className = wall.id === state.prefs.wallpaperId ? "wall-card selected" : "wall-card";
     const img = document.createElement("img");
     img.alt = wall.name;
-    if (wall.source === "immich") {
+    if (wall.source === "immich" || wall.source === "folder") {
       void resolveProtectedImageUrl(wall.bgUrl).then((src) => {
         if (src) img.src = src;
       });
@@ -974,7 +1484,7 @@ async function renderSettingsSheet(): Promise<void> {
     delBtn.addEventListener("click", async () => {
       await deleteLocalWallpaper(state.prefs.wallpaperId);
       localWallpapers = await listLocalWallpapers();
-      updatePrefs({ wallpaperId: "tatra-dusk" });
+      updatePrefs({ wallpaperId: "alpine-dusk" });
       void renderWallpaper();
       void renderSettingsSheet();
     });
@@ -984,41 +1494,59 @@ async function renderSettingsSheet(): Promise<void> {
   wallBlock.append(wallLabel, wallGrid, uploadRow);
   elSheetBody.append(wallBlock);
 
-  // 2. Display Toggles
+  // 2. Clock & Depth Controls (Apple lock-screen style)
   const displayBlock = document.createElement("div");
   displayBlock.className = "settings-block";
   const displayLabel = document.createElement("div");
   displayLabel.className = "settings-label";
-  displayLabel.textContent = "Display";
-  const clockStyleRow = document.createElement("div");
-  clockStyleRow.className = "toggle-row";
-  const clockStyleLabel = document.createElement("span");
-  clockStyleLabel.textContent = "Clock font";
-  const seg = document.createElement("div");
-  seg.className = "segmented";
-  const styleOptions: Array<{ id: ClockStyle; label: string }> = [
-    { id: "oswald", label: "Condensed" },
-    { id: "editorial", label: "Editorial" },
-    { id: "minimal", label: "Minimal" },
-  ];
-  const currentStyle = state.prefs.clockStyle || "oswald";
-  for (const opt of styleOptions) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.className = currentStyle === opt.id ? "segmented-btn active" : "segmented-btn";
-    b.textContent = opt.label;
-    b.addEventListener("click", () => {
-      updatePrefs({ clockStyle: opt.id });
-      renderClockAndDate();
-      void renderSettingsSheet();
-    });
-    seg.append(b);
-  }
-  clockStyleRow.append(clockStyleLabel, seg);
+  displayLabel.textContent = "Clock and depth";
 
   displayBlock.append(
     displayLabel,
-    clockStyleRow,
+    makeSegmented<ClockStyle>(
+      "Clock font",
+      state.prefs.clockStyle || "oswald",
+      [
+        { id: "oswald", label: "Condensed" },
+        { id: "editorial", label: "Editorial" },
+        { id: "minimal", label: "Minimal" },
+      ],
+      (val) => {
+        updatePrefs({ clockStyle: val });
+        renderClockAndDate();
+        void renderSettingsSheet();
+      }
+    ),
+    makeSegmented<ToneOverride>(
+      "Contrast tone",
+      state.prefs.toneOverride || "auto",
+      [
+        { id: "auto", label: "Auto" },
+        { id: "dark", label: "Dark" },
+        { id: "light", label: "Light" },
+      ],
+      (val) => {
+        updatePrefs({ toneOverride: val });
+        void renderWallpaper();
+        void renderSettingsSheet();
+      }
+    ),
+    makeToggle("Depth effect (tuck behind landscape)", state.prefs.clockDepth !== false, (v) => {
+      updatePrefs({ clockDepth: v });
+      void renderWallpaper();
+    }),
+    makeToggle("Clock atmospheric fade", state.prefs.clockFade !== false, (v) => {
+      updatePrefs({ clockFade: v });
+      void renderWallpaper();
+    }),
+    makeSlider("Clock vertical position", state.prefs.clockOffset || 0, -10, 10, 1, (v) => `${v > 0 ? "+" : ""}${v}`, (v) => {
+      updatePrefs({ clockOffset: v });
+      void renderWallpaper();
+    }),
+    makeSlider("Clock size", state.prefs.clockScale || 100, 75, 125, 5, (v) => `${v}%`, (v) => {
+      updatePrefs({ clockScale: v });
+      void renderWallpaper();
+    }),
     makeToggle("24-hour clock", state.prefs.clock24h, (v) => {
       updatePrefs({ clock24h: v });
       renderClockAndDate();
@@ -1034,7 +1562,27 @@ async function renderSettingsSheet(): Promise<void> {
   );
   elSheetBody.append(displayBlock);
 
-  // 3. Custom Bangs
+  // 3. Dock Rules
+  const dockBlock = document.createElement("div");
+  dockBlock.className = "settings-block";
+  const dockLabel = document.createElement("div");
+  dockLabel.className = "settings-label";
+  dockLabel.textContent = "Dock";
+  const { maxPinned, recentCount } = effectiveDockLimits();
+  dockBlock.append(
+    dockLabel,
+    makeSlider("Max pinned apps", maxPinned, 4, 14, 1, (v) => String(v), (v) => {
+      updatePrefs({ dockMaxPinned: v });
+      renderDock();
+    }),
+    makeSlider("Recent apps not on dock", recentCount, 0, 6, 1, (v) => String(v), (v) => {
+      updatePrefs({ dockRecentCount: v });
+      renderDock();
+    })
+  );
+  elSheetBody.append(dockBlock);
+
+  // 4. Custom Bangs
   const bangBlock = document.createElement("div");
   bangBlock.className = "settings-block";
   const bangLabel = document.createElement("div");
@@ -1061,10 +1609,7 @@ async function renderSettingsSheet(): Promise<void> {
     if (!trigger || !urlTemplate) return;
     const next = [...(state.prefs.customBangs || []).filter((b) => b.trigger !== trigger), { trigger, name, urlTemplate }];
     updatePrefs({ customBangs: next });
-    state.bangs = [
-      ...state.bangs.filter((b) => b.trigger !== trigger),
-      { trigger, name, urlTemplate, source: "custom" },
-    ];
+    state.bangs = [...state.bangs.filter((b) => b.trigger !== trigger), { trigger, name, urlTemplate, source: "custom" }];
     void renderSettingsSheet();
   });
 
@@ -1093,7 +1638,7 @@ async function renderSettingsSheet(): Promise<void> {
   }
   elSheetBody.append(bangBlock);
 
-  // 4. Personal API Tokens (on web)
+  // 5. Personal API Tokens (on web)
   if (!isExtensionContext()) {
     const tokBlock = document.createElement("div");
     tokBlock.className = "settings-block";
@@ -1103,7 +1648,7 @@ async function renderSettingsSheet(): Promise<void> {
 
     const nameInput = document.createElement("input");
     nameInput.className = "text-input";
-    nameInput.placeholder = "Token name (e.g. Laptop Chrome)";
+    nameInput.placeholder = "Token name (e.g. Laptop)";
     const genBtn = document.createElement("button");
     genBtn.type = "button";
     genBtn.className = "btn";
@@ -1155,7 +1700,7 @@ async function renderSettingsSheet(): Promise<void> {
     elSheetBody.append(tokBlock);
     void refreshTokenList();
 
-    if (!state.config.authDisabled && state.user.authenticated) {
+    if (state.config.authMode === "oidc" && state.user.authenticated) {
       const outBtn = document.createElement("button");
       outBtn.type = "button";
       outBtn.className = "btn";
@@ -1169,12 +1714,62 @@ async function renderSettingsSheet(): Promise<void> {
   }
 }
 
-function hostFromUrl(raw: string): string {
-  try {
-    return new URL(raw).hostname;
-  } catch {
-    return raw;
+function makeSegmented<T extends string>(
+  label: string,
+  current: T,
+  options: Array<{ id: T; label: string }>,
+  onChange: (val: T) => void
+): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "toggle-row";
+  const text = document.createElement("span");
+  text.textContent = label;
+  const seg = document.createElement("div");
+  seg.className = "segmented";
+  for (const opt of options) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = current === opt.id ? "segmented-btn active" : "segmented-btn";
+    b.textContent = opt.label;
+    b.addEventListener("click", () => onChange(opt.id));
+    seg.append(b);
   }
+  row.append(text, seg);
+  return row;
+}
+
+function makeSlider(
+  label: string,
+  value: number,
+  min: number,
+  max: number,
+  step: number,
+  fmt: (v: number) => string,
+  onChange: (v: number) => void
+): HTMLElement {
+  const row = document.createElement("div");
+  row.className = "toggle-row";
+  const text = document.createElement("span");
+  text.textContent = label;
+  const wrap = document.createElement("div");
+  wrap.className = "slider-wrap";
+  const input = document.createElement("input");
+  input.type = "range";
+  input.min = String(min);
+  input.max = String(max);
+  input.step = String(step);
+  input.value = String(value);
+  const valEl = document.createElement("span");
+  valEl.className = "slider-val";
+  valEl.textContent = fmt(value);
+  input.addEventListener("input", () => {
+    const n = Number(input.value);
+    valEl.textContent = fmt(n);
+    onChange(n);
+  });
+  wrap.append(input, valEl);
+  row.append(text, wrap);
+  return row;
 }
 
 function makeToggle(label: string, checked: boolean, onChange: (v: boolean) => void): HTMLElement {
@@ -1188,6 +1783,14 @@ function makeToggle(label: string, checked: boolean, onChange: (v: boolean) => v
   input.addEventListener("change", () => onChange(input.checked));
   row.append(text, input);
   return row;
+}
+
+function hostFromUrl(raw: string): string {
+  try {
+    return new URL(raw).hostname;
+  } catch {
+    return raw;
+  }
 }
 
 function showToast(msg: string): void {
@@ -1212,8 +1815,13 @@ function bindEvents(): void {
   elSettingsBtn.addEventListener("click", () => openSheet("settings"));
   elSheetClose.addEventListener("click", closeSheet);
   elSheetBackdrop.addEventListener("click", closeSheet);
+  elActiveChipClear.addEventListener("click", () => {
+    setActiveChip(null);
+    elCmdInput.focus();
+    updateCommandUI();
+  });
   elLLMClose.addEventListener("click", () => {
-    if (llmAbort) llmAbort.abort();
+    if (aiAbort) aiAbort.abort();
     elLLMCard.classList.add("hidden");
   });
   elMediaDismiss.addEventListener("click", () => {
@@ -1224,6 +1832,20 @@ function bindEvents(): void {
   elCmdForm.addEventListener("submit", (e) => void handleCommandSubmit(e));
   elCmdInput.addEventListener("input", updateCommandUI);
   elCmdInput.addEventListener("keydown", (e) => {
+    if (e.key === "Backspace" && elCmdInput.value === "" && activeChip) {
+      e.preventDefault();
+      setActiveChip(null);
+      updateCommandUI();
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && state.config.aiEnabled) {
+      const q = elCmdInput.value.trim();
+      if (q) {
+        e.preventDefault();
+        void runAIAsk(q);
+      }
+      return;
+    }
     if (e.key === "ArrowDown" && currentSuggestions.length > 0) {
       e.preventDefault();
       selectedSuggestionIndex = (selectedSuggestionIndex + 1) % currentSuggestions.length;
@@ -1233,6 +1855,7 @@ function bindEvents(): void {
       selectedSuggestionIndex = (selectedSuggestionIndex - 1 + currentSuggestions.length) % currentSuggestions.length;
       renderSuggestions();
     } else if (e.key === "Escape") {
+      setActiveChip(null);
       elCmdInput.value = "";
       elCmdInput.blur();
       updateCommandUI();
@@ -1240,7 +1863,6 @@ function bindEvents(): void {
     }
   });
 
-  // Type anywhere on desktop to immediately focus the unified command bar
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (activeSheet) closeSheet();
@@ -1270,30 +1892,28 @@ function handleInitialQueryParams(): void {
   const ask = params.get("ask")?.trim();
   const saved = params.get("saved");
   const saveError = params.get("save_error");
+  const notice = params.get("notice")?.trim();
   const openSettings = params.get("settings");
 
-  if (!ask && !saved && !saveError && !openSettings) return;
-
+  if (!ask && !saved && !saveError && !notice && !openSettings) return;
   window.history.replaceState({}, "", window.location.pathname || "/");
 
   if (openSettings === "1") {
     openSheet("settings");
     return;
   }
-
   if (ask) {
-    elCmdInput.value = `? ${ask}`;
-    elCmdPrefix.textContent = "?";
-    elCmdHint.textContent = "Ask AI";
-    elCmdHint.classList.remove("hidden");
-    void runLLMAsk(ask, true);
+    setActiveChip({ kind: "ai" });
+    elCmdInput.value = ask;
+    void runAIAsk(ask, true);
     return;
   }
-
-  if (saved === "1") {
-    showToast("Saved to Karakeep");
+  if (notice) {
+    showToast(notice);
+  } else if (saved === "1") {
+    showToast("Saved bookmark");
   } else if (saveError === "1") {
-    showToast("Could not save link");
+    showToast("Could not complete action");
   }
 }
 

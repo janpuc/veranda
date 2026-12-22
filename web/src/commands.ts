@@ -1,4 +1,9 @@
-import type { AppItem, BangItem, SceneItem } from "./types";
+import type { AppItem, BangItem, HistoryEntry, SceneItem } from "./types";
+
+export interface DirectURL {
+  url: string;
+  display: string;
+}
 
 export interface ParsedBang {
   bang: BangItem;
@@ -6,9 +11,60 @@ export interface ParsedBang {
   targetUrl: string;
 }
 
-export function isDirectURL(input: string): boolean {
+// Recognizes explicit http(s):// URLs, localhost, LAN IPv4 addresses, and bare domains (e.g. github.com/org)
+export function parseDirectURL(input: string): DirectURL | null {
   const s = input.trim();
-  return /^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(s);
+  if (!s || /\s/.test(s) || s.startsWith("!") || s.startsWith("?") || s.startsWith(">")) {
+    return null;
+  }
+  if (/^https?:\/\/[^\s/$.?#].[^\s]*$/i.test(s)) {
+    try {
+      const u = new URL(s);
+      return { url: u.toString(), display: u.host + (u.pathname !== "/" ? u.pathname : "") };
+    } catch {
+      return null;
+    }
+  }
+  // localhost[:port][/path] or IPv4[:port][/path]
+  if (/^(localhost|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?(\/.*)?$/i.test(s)) {
+    try {
+      const u = new URL("http://" + s);
+      return { url: u.toString(), display: s };
+    } catch {
+      return null;
+    }
+  }
+  // Bare domain like github.com, news.ycombinator.com/newest, pve.local:8006
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d{1,5})?(\/.*)?$/i.test(s)) {
+    const hostPart = s.split("/")[0].split(":")[0];
+    const tld = hostPart.split(".").pop() || "";
+    if (tld.length < 2 || /^\d+$/.test(tld)) return null;
+    const scheme = tld === "local" || tld === "lan" || tld === "internal" ? "http://" : "https://";
+    try {
+      const u = new URL(scheme + s);
+      return { url: u.toString(), display: s };
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export function buildBangURL(bang: BangItem, query: string): string {
+  const q = query.trim();
+  let targetUrl = bang.urlTemplate;
+  if (targetUrl.includes("{query}")) {
+    if (q) {
+      targetUrl = targetUrl.replace("{query}", encodeURIComponent(q));
+    } else {
+      try {
+        targetUrl = new URL(targetUrl).origin;
+      } catch {
+        targetUrl = targetUrl.replace("{query}", "");
+      }
+    }
+  }
+  return targetUrl;
 }
 
 export function parseBang(input: string, bangs: BangItem[]): ParsedBang | null {
@@ -22,19 +78,7 @@ export function parseBang(input: string, bangs: BangItem[]): ParsedBang | null {
   const found = bangs.find((b) => b.trigger.toLowerCase() === trigger);
   if (!found) return null;
 
-  let targetUrl = found.urlTemplate;
-  if (targetUrl.includes("{query}")) {
-    if (query) {
-      targetUrl = targetUrl.replace("{query}", encodeURIComponent(query));
-    } else {
-      try {
-        targetUrl = new URL(targetUrl).origin;
-      } catch {
-        targetUrl = targetUrl.replace("{query}", "");
-      }
-    }
-  }
-  return { bang: found, query, targetUrl };
+  return { bang: found, query, targetUrl: buildBangURL(found, query) };
 }
 
 export function buildSearchURL(template: string, query: string): string {
@@ -48,13 +92,12 @@ export function buildSearchURL(template: string, query: string): string {
 export function fuzzyScore(needle: string, haystack: string): number {
   const q = needle.toLowerCase().trim();
   const h = haystack.toLowerCase();
-  if (!q) return 0;
+  if (!q || !h) return 0;
   if (h === q) return 100;
-  if (h.startsWith(q)) return 85;
+  if (h.startsWith(q)) return 88;
   const idx = h.indexOf(q);
-  if (idx !== -1) return 70 - Math.min(idx, 20);
+  if (idx !== -1) return 72 - Math.min(idx, 20);
 
-  // Ordered subsequence match
   let qi = 0;
   let streak = 0;
   let score = 0;
@@ -67,26 +110,50 @@ export function fuzzyScore(needle: string, haystack: string): number {
       streak = 0;
     }
   }
-  return qi === q.length ? Math.min(score, 55) : 0;
+  return qi === q.length ? Math.min(score, 54) : 0;
 }
 
-export function filterApps(query: string, apps: AppItem[]): AppItem[] {
+export function filterApps(query: string, apps: AppItem[]): Array<{ app: AppItem; score: number }> {
   const q = query.trim();
   if (!q) return [];
   return apps
+    .filter((a) => a.search !== "exclude")
     .map((app) => {
-      const s = Math.max(
-        fuzzyScore(q, app.name) * 1.2,
-        fuzzyScore(q, app.bang || ""),
-        fuzzyScore(q, app.group) * 0.7,
-        fuzzyScore(q, app.description || "") * 0.8
+      const base = Math.max(
+        fuzzyScore(q, app.name) * 1.25,
+        fuzzyScore(q, app.bang || "") * 1.15,
+        fuzzyScore(q, app.group) * 0.65,
+        fuzzyScore(q, app.description || "") * 0.75
       );
-      return { app, score: s };
+      const weightBonus = Math.max(0, 15 - app.weight / 20);
+      return { app, score: base > 0 ? base + weightBonus : 0 };
     })
-    .filter((item) => item.score >= 16)
+    .filter((item) => item.score >= 20)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 6)
-    .map((item) => item.app);
+    .slice(0, 6);
+}
+
+export function rankHistory(query: string, entries: HistoryEntry[]): Array<{ entry: HistoryEntry; score: number }> {
+  const q = query.trim();
+  if (!q) return [];
+  const now = Date.now();
+  return entries
+    .map((entry) => {
+      const textScore = Math.max(
+        fuzzyScore(q, entry.title) * 1.1,
+        fuzzyScore(q, entry.host) * 1.2,
+        fuzzyScore(q, entry.url) * 0.85
+      );
+      if (textScore < 20) return { entry, score: 0 };
+      const ageMs = Math.max(0, now - Date.parse(entry.lastVisitedAt || ""));
+      const ageDays = ageMs / 86400000;
+      const recency = 20 / (1 + ageDays / 7);
+      const freq = Math.min(18, Math.log2((entry.visitCount || 1) + 1) * 5);
+      return { entry, score: textScore + recency + freq };
+    })
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5);
 }
 
 export function filterScenes(query: string, scenes: SceneItem[]): SceneItem[] {

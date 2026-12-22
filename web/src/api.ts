@@ -1,5 +1,5 @@
 import { getCachedETag, isExtensionContext, loadExtensionConfig, setCachedETag } from "./storage";
-import type { APITokenItem, BookmarkItem, Prefs, Tone, VerandaState } from "./types";
+import type { APITokenItem, BookmarkItem, HistoryEntry, Prefs, Tone, VerandaState } from "./types";
 
 export interface StateFetchResult {
   status: "ok" | "not_modified" | "unauthorized" | "offline" | "unconfigured";
@@ -55,9 +55,7 @@ export async function fetchState(): Promise<StateFetchResult> {
       try {
         const errBody = (await res.json()) as { loginUrl?: string };
         if (errBody.loginUrl) loginUrl = errBody.loginUrl;
-      } catch {
-        // Use default loginUrl
-      }
+      } catch {}
       return { status: "unauthorized", loginUrl };
     }
     if (!res.ok) {
@@ -89,12 +87,26 @@ export async function pushPrefs(prefs: Prefs): Promise<Prefs | null> {
   }
 }
 
-export async function streamLLMAsk(
+export function recordVisitRemote(entry: HistoryEntry): void {
+  const url = resolveApiUrl("/api/history");
+  if (!url) return;
+  try {
+    void fetch(url, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      credentials: isExtensionContext() ? "omit" : "same-origin",
+      body: JSON.stringify(entry),
+      keepalive: true,
+    }).catch(() => {});
+  } catch {}
+}
+
+export async function streamAIAsk(
   query: string,
   onDelta: (chunk: string) => void,
   signal?: AbortSignal
 ): Promise<void> {
-  const url = resolveApiUrl("/api/llm/ask");
+  const url = resolveApiUrl("/api/ai/ask");
   if (!url) throw new Error("Server not configured");
 
   const res = await fetch(url, {
@@ -127,32 +139,13 @@ export async function streamLLMAsk(
       try {
         const parsed = JSON.parse(payload) as { delta?: string };
         if (parsed.delta) onDelta(parsed.delta);
-      } catch {
-        // Ignore partial frames
-      }
+      } catch {}
     }
   }
 }
 
-export async function matchLLMIntent(query: string): Promise<{ kind: string; id?: string; reason?: string }> {
-  const url = resolveApiUrl("/api/llm/match");
-  if (!url) return { kind: "none" };
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-      body: JSON.stringify({ query }),
-    });
-    if (!res.ok) return { kind: "none" };
-    return (await res.json()) as { kind: string; id?: string; reason?: string };
-  } catch {
-    return { kind: "none" };
-  }
-}
-
-export async function saveKarakeepUrl(targetUrl: string): Promise<boolean> {
-  const url = resolveApiUrl("/api/actions/karakeep/save");
+export async function saveBookmarkUrl(targetUrl: string): Promise<boolean> {
+  const url = resolveApiUrl("/api/actions/bookmarks/save");
   if (!url) return false;
   try {
     const res = await fetch(url, {
@@ -167,8 +160,8 @@ export async function saveKarakeepUrl(targetUrl: string): Promise<boolean> {
   }
 }
 
-export async function searchKarakeep(query: string): Promise<BookmarkItem[]> {
-  const url = resolveApiUrl(`/api/actions/karakeep/search?q=${encodeURIComponent(query)}`);
+export async function searchBookmarks(query: string): Promise<BookmarkItem[]> {
+  const url = resolveApiUrl(`/api/actions/bookmarks/search?q=${encodeURIComponent(query)}`);
   if (!url) return [];
   try {
     const res = await fetch(url, {
@@ -184,8 +177,8 @@ export async function searchKarakeep(query: string): Promise<BookmarkItem[]> {
   }
 }
 
-export async function triggerHAScene(entityId: string): Promise<boolean> {
-  const url = resolveApiUrl("/api/actions/ha/scene");
+export async function triggerScene(entityId: string): Promise<boolean> {
+  const url = resolveApiUrl("/api/actions/scene");
   if (!url) return false;
   try {
     const res = await fetch(url, {
@@ -197,6 +190,24 @@ export async function triggerHAScene(entityId: string): Promise<boolean> {
     return res.ok;
   } catch {
     return false;
+  }
+}
+
+export async function executeCustomCommand(id: string, query: string): Promise<{ ok: boolean; toast?: string }> {
+  const url = resolveApiUrl("/api/actions/command");
+  if (!url) return { ok: false };
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      credentials: isExtensionContext() ? "omit" : "same-origin",
+      body: JSON.stringify({ id, query }),
+    });
+    if (!res.ok) return { ok: false };
+    const data = (await res.json()) as { toast?: string };
+    return { ok: true, toast: data.toast };
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -252,16 +263,10 @@ export async function logout(): Promise<void> {
   const url = resolveApiUrl("/auth/logout");
   if (!url) return;
   try {
-    await fetch(url, {
-      method: "POST",
-      credentials: "same-origin",
-    });
-  } catch {
-    // Ignore
-  }
+    await fetch(url, { method: "POST", credentials: "same-origin" });
+  } catch {}
 }
 
-// Fetch a protected image URL with Bearer auth in extension mode and cache as blob URL
 const protectedImgCache = new Map<string, string>();
 export async function resolveProtectedImageUrl(rawUrl: string): Promise<string> {
   if (!rawUrl || !rawUrl.startsWith("/api/")) return rawUrl;
@@ -284,7 +289,6 @@ export async function resolveProtectedImageUrl(rawUrl: string): Promise<string> 
   }
 }
 
-// Sample upper-half average luminance of a local/Immich photo for automatic contrast
 export async function analyzeImageTone(blobOrUrl: Blob | string): Promise<{ tone: Tone; themeColor: string }> {
   return new Promise((resolve) => {
     const img = new Image();

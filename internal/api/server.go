@@ -18,45 +18,28 @@ import (
 
 	"github.com/janpuc/veranda/internal/auth"
 	"github.com/janpuc/veranda/internal/config"
+	"github.com/janpuc/veranda/internal/discovery"
 	"github.com/janpuc/veranda/internal/icons"
-	"github.com/janpuc/veranda/internal/integrations"
-	"github.com/janpuc/veranda/internal/k8s"
-	"github.com/janpuc/veranda/internal/llm"
+	"github.com/janpuc/veranda/internal/model"
+	"github.com/janpuc/veranda/internal/plugins"
 	"github.com/janpuc/veranda/internal/store"
 )
 
-type Bang struct {
-	Trigger     string `json:"trigger"`
-	Name        string `json:"name"`
-	URLTemplate string `json:"urlTemplate"`
-	Source      string `json:"source"`
-}
-
-type Wallpaper struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Source       string `json:"source"`
-	BgURL        string `json:"bgUrl"`
-	FgURL        string `json:"fgUrl,omitempty"`
-	FocalDesktop string `json:"focalDesktop"`
-	FocalMobile  string `json:"focalMobile"`
-	Tone         string `json:"tone"`
-	ThemeColor   string `json:"themeColor"`
-}
-
 type StateResponse struct {
-	Version      int                     `json:"version"`
-	GeneratedAt  string                  `json:"generatedAt"`
-	User         StateUser               `json:"user"`
-	Config       StateConfig             `json:"config"`
-	Apps         []k8s.App               `json:"apps"`
-	Bangs        []Bang                  `json:"bangs"`
-	Weather      *integrations.Weather   `json:"weather,omitempty"`
-	AmbientBrief *llm.AmbientBrief       `json:"ambientBrief,omitempty"`
-	Media        *integrations.MediaState `json:"media,omitempty"`
-	Scenes       []integrations.Scene    `json:"scenes"`
-	Wallpapers   []Wallpaper             `json:"wallpapers"`
-	Prefs        store.Prefs             `json:"prefs"`
+	Version      int                  `json:"version"`
+	GeneratedAt  string               `json:"generatedAt"`
+	User         StateUser            `json:"user"`
+	Config       StateConfig          `json:"config"`
+	Apps         []model.App          `json:"apps"`
+	Bangs        []model.Bang         `json:"bangs"`
+	Commands     []model.CommandMeta  `json:"commands"`
+	Weather      *model.Weather       `json:"weather,omitempty"`
+	Media        *model.MediaState    `json:"media,omitempty"`
+	AmbientPills []model.AmbientPill  `json:"ambientPills,omitempty"`
+	Scenes       []model.Scene        `json:"scenes"`
+	Wallpapers   []model.Wallpaper    `json:"wallpapers"`
+	History      []model.HistoryEntry `json:"history"`
+	Prefs        model.Prefs          `json:"prefs"`
 }
 
 type StateUser struct {
@@ -67,31 +50,31 @@ type StateUser struct {
 }
 
 type StateConfig struct {
-	SearchURL       string `json:"searchUrl"`
-	AuthDisabled    bool   `json:"authDisabled"`
-	LLMEnabled      bool   `json:"llmEnabled"`
-	KarakeepEnabled bool   `json:"karakeepEnabled"`
-	HAEnabled       bool   `json:"haEnabled"`
-	ImmichEnabled   bool   `json:"immichEnabled"`
-	NightStartHour  int    `json:"nightStartHour"`
-	NightEndHour    int    `json:"nightEndHour"`
+	SearchURL        string `json:"searchUrl"`
+	AuthMode         string `json:"authMode"`
+	AIEnabled        bool   `json:"aiEnabled"`
+	BookmarksEnabled bool   `json:"bookmarksEnabled"`
+	ActionsEnabled   bool   `json:"actionsEnabled"`
+	DockMaxPinned    int    `json:"dockMaxPinned"`
+	DockRecentCount  int    `json:"dockRecentCount"`
+	NightStartHour   int    `json:"nightStartHour"`
+	NightEndHour     int    `json:"nightEndHour"`
 }
 
 type Metrics struct {
 	AppsDiscovered prometheus.Gauge
 	StateRequests  prometheus.Counter
-	LLMAskRequests prometheus.Counter
+	AIAskRequests  prometheus.Counter
 }
 
 type Server struct {
-	cfg          *config.Config
-	logger       *slog.Logger
-	store        *store.Store
-	auth         *auth.Manager
-	discoverer   *k8s.Discoverer
-	icons        *icons.Cache
-	integrations *integrations.Manager
-	llm          *llm.Client
+	cfg           *config.Config
+	logger        *slog.Logger
+	store         *store.Store
+	auth          *auth.Manager
+	discovery     *discovery.Registry
+	icons         *icons.Cache
+	plugins       *plugins.Manager
 	staticFS      fs.FS
 	metrics       *Metrics
 	registry      *prometheus.Registry
@@ -104,38 +87,36 @@ func NewServer(
 	logger *slog.Logger,
 	st *store.Store,
 	authMgr *auth.Manager,
-	disc *k8s.Discoverer,
+	disc *discovery.Registry,
 	iconCache *icons.Cache,
-	intMgr *integrations.Manager,
-	llmClient *llm.Client,
+	plugMgr *plugins.Manager,
 	staticFS fs.FS,
 ) *Server {
 	reg := prometheus.NewRegistry()
 	m := &Metrics{
 		AppsDiscovered: prometheus.NewGauge(prometheus.GaugeOpts{
 			Name: "veranda_apps_discovered",
-			Help: "Number of currently discovered Kubernetes services",
+			Help: "Number of discovered services",
 		}),
 		StateRequests: prometheus.NewCounter(prometheus.CounterOpts{
 			Name: "veranda_state_requests_total",
 			Help: "Total requests to /api/state.json",
 		}),
-		LLMAskRequests: prometheus.NewCounter(prometheus.CounterOpts{
-			Name: "veranda_llm_ask_requests_total",
-			Help: "Total requests to /api/llm/ask",
+		AIAskRequests: prometheus.NewCounter(prometheus.CounterOpts{
+			Name: "veranda_ai_ask_requests_total",
+			Help: "Total requests to /api/ai/ask",
 		}),
 	}
-	reg.MustRegister(m.AppsDiscovered, m.StateRequests, m.LLMAskRequests)
+	reg.MustRegister(m.AppsDiscovered, m.StateRequests, m.AIAskRequests)
 
 	s := &Server{
-		cfg:          cfg,
-		logger:       logger,
-		store:        st,
-		auth:         authMgr,
-		discoverer:   disc,
-		icons:        iconCache,
-		integrations: intMgr,
-		llm:          llmClient,
+		cfg:           cfg,
+		logger:        logger,
+		store:         st,
+		auth:          authMgr,
+		discovery:     disc,
+		icons:         iconCache,
+		plugins:       plugMgr,
 		staticFS:      staticFS,
 		metrics:       m,
 		registry:      reg,
@@ -156,7 +137,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.Handle("GET /metrics", promhttp.HandlerFor(s.registry, promhttp.HandlerOpts{}))
 
-	// Browser address-bar search engine and OpenSearch discovery (never blocks on OIDC redirect)
+	// Address-bar search engine and OpenSearch discovery (never blocks on OIDC)
 	mux.HandleFunc("GET /go", s.handleGo)
 	mux.HandleFunc("GET /go/suggest", s.handleGoSuggest)
 	mux.HandleFunc("GET /opensearch.xml", s.handleOpenSearch)
@@ -166,23 +147,24 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /auth/callback", s.auth.HandleCallback)
 	mux.HandleFunc("POST /auth/logout", s.auth.HandleLogout)
 
-	// Authenticated API endpoints
+	// Authenticated API
 	mux.Handle("GET /api/state.json", s.auth.RequireAuth(http.HandlerFunc(s.handleState)))
 	mux.Handle("PUT /api/prefs", s.auth.RequireAuth(http.HandlerFunc(s.handleSavePrefs)))
+	mux.Handle("POST /api/history", s.auth.RequireAuth(http.HandlerFunc(s.handleRecordVisit)))
+
 	mux.Handle("GET /api/tokens", s.auth.RequireAuth(http.HandlerFunc(s.handleListTokens)))
 	mux.Handle("POST /api/tokens", s.auth.RequireAuth(http.HandlerFunc(s.handleCreateToken)))
 	mux.Handle("DELETE /api/tokens/{id}", s.auth.RequireAuth(http.HandlerFunc(s.handleDeleteToken)))
 
-	mux.Handle("POST /api/llm/ask", s.auth.RequireAuth(http.HandlerFunc(s.handleLLMAsk)))
-	mux.Handle("POST /api/llm/match", s.auth.RequireAuth(http.HandlerFunc(s.handleLLMMatch)))
+	mux.Handle("POST /api/ai/ask", s.auth.RequireAuth(http.HandlerFunc(s.handleAIAsk)))
+	mux.Handle("POST /api/actions/bookmarks/save", s.auth.RequireAuth(http.HandlerFunc(s.handleBookmarkSave)))
+	mux.Handle("GET /api/actions/bookmarks/search", s.auth.RequireAuth(http.HandlerFunc(s.handleBookmarkSearch)))
+	mux.Handle("POST /api/actions/scene", s.auth.RequireAuth(http.HandlerFunc(s.handleTriggerScene)))
+	mux.Handle("POST /api/actions/command", s.auth.RequireAuth(http.HandlerFunc(s.handleCustomCommand)))
 
-	mux.Handle("POST /api/actions/karakeep/save", s.auth.RequireAuth(http.HandlerFunc(s.handleKarakeepSave)))
-	mux.Handle("GET /api/actions/karakeep/search", s.auth.RequireAuth(http.HandlerFunc(s.handleKarakeepSearch)))
-	mux.Handle("POST /api/actions/ha/scene", s.auth.RequireAuth(http.HandlerFunc(s.handleHAScene)))
-
-	// Cached icon and Immich wallpaper proxy
+	// Cached icon and wallpaper endpoints
 	mux.Handle("GET /api/icons/{id}", s.auth.RequireAuth(http.HandlerFunc(s.icons.HandleServe)))
-	mux.Handle("GET /api/wallpapers/immich/{id}", s.auth.RequireAuth(http.HandlerFunc(s.integrations.HandleImmichWallpaper)))
+	mux.Handle("GET /api/wallpapers/{provider}/{id}", s.auth.RequireAuth(http.HandlerFunc(s.plugins.HandleServeWallpaper)))
 
 	// Static PWA shell
 	mux.HandleFunc("GET /", s.handleStatic)
@@ -206,30 +188,19 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		prefs = store.DefaultPrefs()
 	}
 
-	apps := s.discoverer.Apps()
+	apps := s.resolvedApps(prefs)
 	s.metrics.AppsDiscovered.Set(float64(len(apps)))
-	for i := range apps {
-		apps[i].IconURL = s.icons.IconURL(apps[i].Name, apps[i].IconSpec, apps[i].URL)
-		apps[i].Status = s.integrations.GatusStatusFor(apps[i].URL, apps[i].GatusKey)
-	}
 
 	bangs := buildBangs(apps, prefs.CustomBangs)
-	walls := bundledWallpapers()
-	for _, iw := range s.integrations.ImmichWallpapers() {
-		walls = append(walls, Wallpaper{
-			ID:           iw.ID,
-			Name:         iw.Name,
-			Source:       iw.Source,
-			BgURL:        iw.BgURL,
-			FocalDesktop: iw.FocalDesktop,
-			FocalMobile:  iw.FocalMobile,
-			Tone:         iw.Tone,
-			ThemeColor:   iw.ThemeColor,
-		})
+	walls := append(bundledWallpapers(), s.plugins.Wallpapers()...)
+
+	history, err := s.store.ListHistory(r.Context(), user.ID, 120)
+	if err != nil {
+		history = []model.HistoryEntry{}
 	}
 
 	state := StateResponse{
-		Version:     1,
+		Version:     2,
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		User: StateUser{
 			ID:            user.ID,
@@ -238,26 +209,28 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			Authenticated: true,
 		},
 		Config: StateConfig{
-			SearchURL:       s.cfg.SearchURL,
-			AuthDisabled:    s.cfg.AuthDisabled,
-			LLMEnabled:      s.llm.Enabled(),
-			KarakeepEnabled: s.cfg.KarakeepEnabled(),
-			HAEnabled:       s.cfg.HAEnabled(),
-			ImmichEnabled:   s.cfg.ImmichEnabled(),
-			NightStartHour:  s.cfg.NightStartHour,
-			NightEndHour:    s.cfg.NightEndHour,
+			SearchURL:        s.cfg.Server.SearchURL,
+			AuthMode:         s.cfg.Auth.Mode,
+			AIEnabled:        s.plugins.AIEnabled(),
+			BookmarksEnabled: s.plugins.BookmarksEnabled(),
+			ActionsEnabled:   s.plugins.ActionsEnabled(),
+			DockMaxPinned:    s.cfg.Dock.MaxPinned,
+			DockRecentCount:  s.cfg.Dock.RecentCount,
+			NightStartHour:   s.cfg.Server.NightStartHour,
+			NightEndHour:     s.cfg.Server.NightEndHour,
 		},
 		Apps:         apps,
 		Bangs:        bangs,
-		Weather:      s.integrations.Weather(),
-		AmbientBrief: s.llm.AmbientBrief(),
-		Media:        s.integrations.Media(),
-		Scenes:       s.integrations.Scenes(),
+		Commands:     s.plugins.Commands(),
+		Weather:      s.plugins.Weather(),
+		Media:        s.plugins.Media(),
+		AmbientPills: s.plugins.AmbientPills(),
+		Scenes:       s.plugins.Scenes(),
 		Wallpapers:   walls,
+		History:      history,
 		Prefs:        prefs,
 	}
 
-	// Compute deterministic ETag ignoring generatedAt timestamp
 	etagState := state
 	etagState.GeneratedAt = ""
 	etagBytes, _ := json.Marshal(etagState)
@@ -274,9 +247,41 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, state)
 }
 
+func (s *Server) resolvedApps(prefs model.Prefs) []model.App {
+	apps := s.discovery.Apps()
+	for i := range apps {
+		if ov, ok := prefs.AppOverrides[apps[i].ID]; ok {
+			if ov.Name != "" {
+				apps[i].Name = ov.Name
+			}
+			if ov.Icon != "" {
+				apps[i].IconSpec = ov.Icon
+			}
+			if ov.Bang != "" {
+				apps[i].Bang = strings.ToLower(strings.TrimPrefix(ov.Bang, "!"))
+			}
+			if ov.Dock == "include" || ov.Dock == "exclude" || ov.Dock == "auto" {
+				apps[i].Dock = ov.Dock
+			}
+			if ov.Search == "include" || ov.Search == "exclude" {
+				apps[i].Search = ov.Search
+			}
+			if ov.Weight != nil {
+				apps[i].Weight = *ov.Weight
+			}
+			if len(ov.Modes) > 0 {
+				apps[i].Modes = ov.Modes
+			}
+		}
+		apps[i].IconURL = s.icons.IconURL(apps[i].Name, apps[i].IconSpec, apps[i].URL)
+		apps[i].Status = s.plugins.StatusFor(apps[i].URL, apps[i].StatusKey)
+	}
+	return apps
+}
+
 func (s *Server) handleSavePrefs(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
-	var incoming store.Prefs
+	var incoming model.Prefs
 	if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&incoming); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json payload")
 		return
@@ -287,6 +292,20 @@ func (s *Server) handleSavePrefs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, saved)
+}
+
+func (s *Server) handleRecordVisit(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	var entry model.HistoryEntry
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&entry); err != nil || strings.TrimSpace(entry.URL) == "" {
+		writeError(w, http.StatusBadRequest, "invalid visit payload")
+		return
+	}
+	if err := s.store.RecordVisit(r.Context(), user.ID, entry); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed recording visit")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleListTokens(w http.ResponseWriter, r *http.Request) {
@@ -337,12 +356,12 @@ func (s *Server) handleDeleteToken(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Server) handleLLMAsk(w http.ResponseWriter, r *http.Request) {
-	if !s.llm.Enabled() {
-		writeError(w, http.StatusServiceUnavailable, "llm not configured")
+func (s *Server) handleAIAsk(w http.ResponseWriter, r *http.Request) {
+	if !s.plugins.AIEnabled() {
+		writeError(w, http.StatusServiceUnavailable, "ai plugin not configured")
 		return
 	}
-	s.metrics.LLMAskRequests.Inc()
+	s.metrics.AIAskRequests.Inc()
 	var req struct {
 		Query string `json:"query"`
 	}
@@ -350,32 +369,12 @@ func (s *Server) handleLLMAsk(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing query")
 		return
 	}
-	if err := s.llm.StreamAsk(r.Context(), strings.TrimSpace(req.Query), w); err != nil {
-		s.logger.Warn("llm ask failed", "error", err)
+	if err := s.plugins.StreamAIAsk(r.Context(), strings.TrimSpace(req.Query), w); err != nil {
+		s.logger.Warn("ai ask failed", "error", err)
 	}
 }
 
-func (s *Server) handleLLMMatch(w http.ResponseWriter, r *http.Request) {
-	if !s.llm.Enabled() {
-		writeJSON(w, http.StatusOK, llm.MatchResult{Kind: "none"})
-		return
-	}
-	var req struct {
-		Query string `json:"query"`
-	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Query) == "" {
-		writeError(w, http.StatusBadRequest, "missing query")
-		return
-	}
-	res, err := s.llm.MatchIntent(r.Context(), strings.TrimSpace(req.Query), s.discoverer.Apps(), s.integrations.Scenes())
-	if err != nil {
-		writeJSON(w, http.StatusOK, llm.MatchResult{Kind: "none"})
-		return
-	}
-	writeJSON(w, http.StatusOK, res)
-}
-
-func (s *Server) handleKarakeepSave(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleBookmarkSave(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		URL string `json:"url"`
 	}
@@ -383,20 +382,20 @@ func (s *Server) handleKarakeepSave(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing url")
 		return
 	}
-	if err := s.integrations.SaveKarakeepBookmark(r.Context(), req.URL); err != nil {
+	if err := s.plugins.SaveBookmark(r.Context(), req.URL); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]string{"status": "saved"})
 }
 
-func (s *Server) handleKarakeepSearch(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleBookmarkSearch(w http.ResponseWriter, r *http.Request) {
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
-	if q == "" {
-		writeJSON(w, http.StatusOK, map[string]any{"bookmarks": []integrations.Bookmark{}})
+	if q == "" || !s.plugins.BookmarksEnabled() {
+		writeJSON(w, http.StatusOK, map[string]any{"bookmarks": []model.Bookmark{}})
 		return
 	}
-	items, err := s.integrations.SearchKarakeep(r.Context(), q)
+	items, err := s.plugins.SearchBookmarks(r.Context(), q)
 	if err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
@@ -404,7 +403,7 @@ func (s *Server) handleKarakeepSearch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"bookmarks": items})
 }
 
-func (s *Server) handleHAScene(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleTriggerScene(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		EntityID string `json:"entityId"`
 	}
@@ -412,11 +411,28 @@ func (s *Server) handleHAScene(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing entityId")
 		return
 	}
-	if err := s.integrations.TriggerHAScene(r.Context(), strings.TrimSpace(req.EntityID)); err != nil {
+	if err := s.plugins.TriggerHAScene(r.Context(), strings.TrimSpace(req.EntityID)); err != nil {
 		writeError(w, http.StatusBadGateway, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "triggered"})
+}
+
+func (s *Server) handleCustomCommand(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID    string `json:"id"`
+		Query string `json:"query"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil || strings.TrimSpace(req.ID) == "" {
+		writeError(w, http.StatusBadRequest, "missing command id")
+		return
+	}
+	toast, err := s.plugins.ExecuteCustomCommand(r.Context(), req.ID, strings.TrimSpace(req.Query))
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "toast": toast})
 }
 
 func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
@@ -443,7 +459,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 	}
 
 	switch {
-	case cleanPath == "index.html" || cleanPath == "sw.js" || cleanPath == "manifest.json":
+	case cleanPath == "index.html" || cleanPath == "sw.js" || cleanPath == "manifest.json" || cleanPath == "boot.js":
 		w.Header().Set("Cache-Control", "no-cache")
 	case strings.HasPrefix(cleanPath, "assets/") || strings.HasPrefix(cleanPath, "scenes/"):
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -480,8 +496,8 @@ func (s *Server) withCORSAndHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func buildBangs(apps []k8s.App, custom []store.CustomBang) []Bang {
-	builtins := []Bang{
+func buildBangs(apps []model.App, custom []model.CustomBang) []model.Bang {
+	builtins := []model.Bang{
 		{Trigger: "g", Name: "Google", URLTemplate: "https://www.google.com/search?q={query}", Source: "builtin"},
 		{Trigger: "b", Name: "Bing", URLTemplate: "https://www.bing.com/search?q={query}", Source: "builtin"},
 		{Trigger: "gmap", Name: "Google Maps", URLTemplate: "https://www.google.com/maps/search/{query}", Source: "builtin"},
@@ -492,9 +508,9 @@ func buildBangs(apps []k8s.App, custom []store.CustomBang) []Bang {
 		{Trigger: "r", Name: "Reddit", URLTemplate: "https://www.reddit.com/search/?q={query}", Source: "builtin"},
 	}
 
-	byTrigger := make(map[string]Bang, len(builtins)+len(apps)+len(custom))
+	byTrigger := make(map[string]model.Bang, len(builtins)+len(apps)+len(custom))
 	order := make([]string, 0, len(builtins)+len(apps)+len(custom))
-	add := func(b Bang) {
+	add := func(b model.Bang) {
 		t := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(b.Trigger), "!"))
 		if t == "" || strings.TrimSpace(b.URLTemplate) == "" {
 			return
@@ -510,17 +526,18 @@ func buildBangs(apps []k8s.App, custom []store.CustomBang) []Bang {
 		add(b)
 	}
 	for _, a := range apps {
-		if a.Bang != "" {
-			add(Bang{
+		if a.Bang != "" && a.Search != "exclude" {
+			add(model.Bang{
 				Trigger:     a.Bang,
 				Name:        a.Name,
 				URLTemplate: a.URL,
+				IconURL:     a.IconURL,
 				Source:      "app",
 			})
 		}
 	}
 	for _, cb := range custom {
-		add(Bang{
+		add(model.Bang{
 			Trigger:     cb.Trigger,
 			Name:        cb.Name,
 			URLTemplate: cb.URLTemplate,
@@ -528,58 +545,74 @@ func buildBangs(apps []k8s.App, custom []store.CustomBang) []Bang {
 		})
 	}
 
-	out := make([]Bang, 0, len(order))
+	out := make([]model.Bang, 0, len(order))
 	for _, k := range order {
 		out = append(out, byTrigger[k])
 	}
 	return out
 }
 
-func bundledWallpapers() []Wallpaper {
-	return []Wallpaper{
+func bundledWallpapers() []model.Wallpaper {
+	return []model.Wallpaper{
 		{
-			ID:           "tatra-dusk",
-			Name:         "Tatra Dusk",
+			ID:           "alpine-dusk",
+			Name:         "Alpine Dusk",
 			Source:       "bundled",
-			BgURL:        "./scenes/tatra-dusk-bg.svg",
-			FgURL:        "./scenes/tatra-dusk-fg.svg",
-			FocalDesktop: "50% 62%",
-			FocalMobile:  "50% 68%",
+			BgURL:        "./scenes/alpine-dusk-bg.webp",
+			FgURL:        "./scenes/alpine-dusk-fg.webp",
+			FocalDesktop: "50% 50%",
+			FocalMobile:  "50% 50%",
 			Tone:         "dark",
-			ThemeColor:   "#162030",
+			ThemeColor:   "#101a28",
+			ClockTop:     15,
 		},
 		{
-			ID:           "vistula-fog",
-			Name:         "Vistula Fog",
+			ID:           "misty-pines",
+			Name:         "Misty Pines",
 			Source:       "bundled",
-			BgURL:        "./scenes/vistula-fog-bg.svg",
-			FgURL:        "./scenes/vistula-fog-fg.svg",
-			FocalDesktop: "50% 58%",
-			FocalMobile:  "50% 64%",
+			BgURL:        "./scenes/misty-pines-bg.webp",
+			FgURL:        "./scenes/misty-pines-fg.webp",
+			FocalDesktop: "50% 50%",
+			FocalMobile:  "50% 50%",
 			Tone:         "light",
-			ThemeColor:   "#cfd8df",
+			ThemeColor:   "#c7d2cf",
+			ClockTop:     14,
 		},
 		{
-			ID:           "kazimierz-rooftops",
-			Name:         "Kazimierz Rooftops",
+			ID:           "morning-ridge",
+			Name:         "Morning Ridge",
 			Source:       "bundled",
-			BgURL:        "./scenes/kazimierz-rooftops-bg.svg",
-			FgURL:        "./scenes/kazimierz-rooftops-fg.svg",
-			FocalDesktop: "50% 62%",
-			FocalMobile:  "50% 66%",
-			Tone:         "dark",
-			ThemeColor:   "#231d2d",
+			BgURL:        "./scenes/morning-ridge-bg.webp",
+			FgURL:        "./scenes/morning-ridge-fg.webp",
+			FocalDesktop: "50% 50%",
+			FocalMobile:  "50% 50%",
+			Tone:         "light",
+			ThemeColor:   "#d4dde4",
+			ClockTop:     17,
 		},
 		{
-			ID:           "nordic-pine",
-			Name:         "Nordic Pine",
+			ID:           "coastal-twilight",
+			Name:         "Coastal Twilight",
 			Source:       "bundled",
-			BgURL:        "./scenes/nordic-pine-bg.svg",
-			FgURL:        "./scenes/nordic-pine-fg.svg",
-			FocalDesktop: "50% 60%",
-			FocalMobile:  "50% 66%",
+			BgURL:        "./scenes/coastal-twilight-bg.webp",
+			FgURL:        "./scenes/coastal-twilight-fg.webp",
+			FocalDesktop: "50% 50%",
+			FocalMobile:  "50% 50%",
 			Tone:         "dark",
-			ThemeColor:   "#1a2a2a",
+			ThemeColor:   "#1c1a28",
+			ClockTop:     13,
+		},
+		{
+			ID:           "golden-mesa",
+			Name:         "Golden Mesa",
+			Source:       "bundled",
+			BgURL:        "./scenes/golden-mesa-bg.webp",
+			FgURL:        "./scenes/golden-mesa-fg.webp",
+			FocalDesktop: "50% 50%",
+			FocalMobile:  "50% 50%",
+			Tone:         "dark",
+			ThemeColor:   "#24191e",
+			ClockTop:     15,
 		},
 	}
 }

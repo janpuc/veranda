@@ -1,10 +1,10 @@
-import { defaultState } from "./defaults";
+import { defaultPrefs, defaultState } from "./defaults";
 import type { ExtensionSyncConfig, Prefs, Tone, VerandaState, WallpaperItem } from "./types";
 
-const STATE_KEY = "veranda.state.v1";
-const PREFS_KEY = "veranda.prefs.v1";
-const ETAG_KEY = "veranda.etag.v1";
-const DIRTY_KEY = "veranda.prefs.dirty.v1";
+const STATE_KEY = "veranda.state.v2";
+const PREFS_KEY = "veranda.prefs.v2";
+const ETAG_KEY = "veranda.etag.v2";
+const DIRTY_KEY = "veranda.prefs.dirty.v2";
 const BOOT_KEY = "veranda.boot";
 const EXT_KEY = "veranda.ext.v1";
 
@@ -35,13 +35,15 @@ export function loadCachedState(): VerandaState {
     }
     const localPrefsRaw = localStorage.getItem(PREFS_KEY);
     if (localPrefsRaw) {
-      const localPrefs = JSON.parse(localPrefsRaw) as Prefs;
+      const localPrefs = { ...defaultPrefs(), ...(JSON.parse(localPrefsRaw) as Partial<Prefs>) };
       if (!fallback.prefs || localPrefs.updatedAt >= fallback.prefs.updatedAt) {
         fallback.prefs = localPrefs;
       }
+    } else {
+      fallback.prefs = { ...defaultPrefs(), ...(fallback.prefs || {}) };
     }
   } catch {
-    // Corrupted local cache falls back cleanly to defaults
+    // Fall back cleanly to defaults
   }
   return fallback;
 }
@@ -51,7 +53,7 @@ export function saveCachedState(state: VerandaState): void {
     localStorage.setItem(STATE_KEY, JSON.stringify(state));
     localStorage.setItem(PREFS_KEY, JSON.stringify(state.prefs));
   } catch {
-    // Ignore storage quota errors
+    // Ignore quota errors
   }
 }
 
@@ -92,9 +94,9 @@ export function setCachedETag(etag: string): void {
   }
 }
 
-export function saveBootHint(tone: Tone, themeColor: string, clockStyle?: string): void {
+export function saveBootHint(tone: Tone, themeColor: string, clockStyle: string, clockDepth: boolean, clockFade: boolean): void {
   try {
-    localStorage.setItem(BOOT_KEY, JSON.stringify({ tone, themeColor, clockStyle: clockStyle || "oswald" }));
+    localStorage.setItem(BOOT_KEY, JSON.stringify({ tone, themeColor, clockStyle, clockDepth, clockFade }));
   } catch {
     // Ignore
   }
@@ -108,12 +110,13 @@ export function loadExtensionConfig(): ExtensionSyncConfig {
       return {
         serverUrl: (parsed.serverUrl || "").replace(/\/+$/, ""),
         token: parsed.token || "",
+        browserHistoryEnabled: Boolean(parsed.browserHistoryEnabled),
       };
     }
   } catch {
     // Ignore
   }
-  return { serverUrl: "", token: "" };
+  return { serverUrl: "", token: "", browserHistoryEnabled: false };
 }
 
 export function saveExtensionConfig(cfg: ExtensionSyncConfig): void {
@@ -123,14 +126,13 @@ export function saveExtensionConfig(cfg: ExtensionSyncConfig): void {
       JSON.stringify({
         serverUrl: cfg.serverUrl.trim().replace(/\/+$/, ""),
         token: cfg.token.trim(),
+        browserHistoryEnabled: Boolean(cfg.browserHistoryEnabled),
       })
     );
   } catch {
     // Ignore
   }
 }
-
-// --- IndexedDB for user-uploaded custom wallpapers ---
 
 function openIDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {

@@ -20,7 +20,7 @@ test:
 	CGO_ENABLED=0 go test -v ./...
 
 dev:
-	VERANDA_AUTH_DISABLED=true VERANDA_K8S_DISABLED=true VERANDA_DATA_DIR=./data go run ./cmd/veranda
+	VERANDA_DEMO_APPS=true VERANDA_DATA_DIR=./data go run ./cmd/veranda
 
 clean:
 	rm -rf bin web/dist extension/dist extension/chromium extension/firefox internal/webassets/dist

@@ -1,0 +1,94 @@
+server:
+  listenAddr: ":8080"
+  publicUrl: "https://veranda.example.com"
+  dataDir: "/data"
+  annotationPrefix: "getveranda.dev"
+  searchUrl: "https://www.google.com/search?q={query}"
+  # suggestUrl: auto-derived when searchUrl points at a SearXNG /search endpoint
+  nightStartHour: 22
+  nightEndHour: 6
+
+auth:
+  # Supported modes: none | forward_auth | oidc
+  mode: none
+  # sessionSecret: "${VERANDA_SESSION_SECRET}"
+  # oidc:
+  #   issuer: "https://id.example.com"
+  #   clientId: "${OIDC_CLIENT_ID}"
+  #   clientSecret: "${OIDC_CLIENT_SECRET}"
+  #   allowedGroups: ["homelab"]
+  # forwardAuth:
+  #   userHeader: "Remote-User"
+  #   emailHeader: "Remote-Email"
+  #   nameHeader: "Remote-Name"
+  #   groupsHeader: "Remote-Groups"
+
+discovery:
+  kubernetes:
+    enabled: false
+    defaultKinds: ["httproute", "ingress"]
+  docker:
+    enabled: false
+    host: "unix:///var/run/docker.sock"
+  static:
+    - id: router
+      name: Router
+      url: https://192.168.1.1
+      group: Network
+      icon: unifi
+      dock: include
+      weight: 10
+
+dock:
+  maxPinned: 8
+  recentCount: 3
+
+# Every plugin below is optional and only loaded when present in config.
+plugins: {}
+  # weather:
+  #   provider: open-meteo # or home-assistant
+  #   lat: "50.0647"
+  #   lon: "19.9450"
+  #   location: "Krakow"
+  # status:
+  #   provider: gatus # or uptime-kuma
+  #   url: "https://status.example.com"
+  #   slug: "default" # uptime-kuma only
+  # media:
+  #   provider: plex # home-assistant | plex | jellyfin
+  #   url: "https://plex.example.com"
+  #   token: "${PLEX_TOKEN}"
+  # wallpapers:
+  #   provider: immich # or folder
+  #   url: "https://photos.example.com"
+  #   apiKey: "${IMMICH_API_KEY}"
+  #   albumId: "${IMMICH_ALBUM_ID}"
+  # bookmarks:
+  #   provider: karakeep # or linkding
+  #   url: "https://keep.example.com"
+  #   apiKey: "${BOOKMARKS_API_KEY}"
+  # actions:
+  #   provider: home-assistant
+  #   url: "https://ha.example.com"
+  #   token: "${HA_TOKEN}"
+  # ai:
+  #   provider: openai
+  #   baseUrl: "http://agentgateway/v1"
+  #   apiKey: "${LLM_API_KEY}"
+  #   model: "local/qwen3-1.7b"
+  # customCommands:
+  #   - trigger: "!clip"
+  #     name: "Clip Note"
+  #     method: "POST"
+  #     url: "https://hooks.example.com/clip"
+  #     headers:
+  #       Authorization: "Bearer ${CLIP_TOKEN}"
+  #     body: '{"text":"{{.Query}}"}'
+  #     toast: "Clipped"
+  # customAmbient:
+  #   - name: "Backup Status"
+  #     interval: "15m"
+  #     url: "https://backups.example.com/status.json"
+  #     showWhen: '{{ne .state "ok"}}'
+  #     template: "Backup {{.state}}"
+  #     tone: "warn"

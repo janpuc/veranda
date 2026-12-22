@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/janpuc/veranda/internal/k8s"
+	"github.com/janpuc/veranda/internal/model"
 	"github.com/janpuc/veranda/internal/store"
 )
 
@@ -27,9 +27,9 @@ func (s *Server) handleGo(w http.ResponseWriter, r *http.Request) {
 
 	user := s.auth.ResolveUserWithQueryToken(r)
 
-	// Authenticated-only address-bar workflows: ? <query> (LLM) and !save <url> (Karakeep)
+	// Authenticated-only address-bar workflows
 	if user != nil {
-		if strings.HasPrefix(rawQuery, "? ") || (strings.HasPrefix(rawQuery, "?") && len(rawQuery) > 1 && rawQuery[1] == ' ') {
+		if strings.HasPrefix(rawQuery, "? ") {
 			askQuery := strings.TrimSpace(rawQuery[1:])
 			if askQuery != "" {
 				http.Redirect(w, r, "/?ask="+url.QueryEscape(askQuery), http.StatusFound)
@@ -38,10 +38,10 @@ func (s *Server) handleGo(w http.ResponseWriter, r *http.Request) {
 		}
 
 		lower := strings.ToLower(rawQuery)
-		if strings.HasPrefix(lower, "!save ") {
+		if strings.HasPrefix(lower, "!save ") && s.plugins.BookmarksEnabled() {
 			target := strings.TrimSpace(rawQuery[6:])
 			if target != "" {
-				if err := s.integrations.SaveKarakeepBookmark(r.Context(), target); err != nil {
+				if err := s.plugins.SaveBookmark(r.Context(), target); err != nil {
 					s.logger.Warn("go !save failed", "error", err)
 					http.Redirect(w, r, "/?save_error=1", http.StatusFound)
 					return
@@ -50,19 +50,39 @@ func (s *Server) handleGo(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+
+		// Declarative custom commands (e.g. !clip <text>)
+		for _, cmd := range s.plugins.Commands() {
+			trig := strings.ToLower(cmd.Trigger)
+			if lower == trig || strings.HasPrefix(lower, trig+" ") {
+				arg := strings.TrimSpace(rawQuery[len(cmd.Trigger):])
+				if toast, err := s.plugins.ExecuteCustomCommand(r.Context(), cmd.ID, arg); err == nil {
+					http.Redirect(w, r, "/?notice="+url.QueryEscape(toast), http.StatusFound)
+					return
+				}
+				http.Redirect(w, r, "/?save_error=1", http.StatusFound)
+				return
+			}
+		}
 	}
 
 	// Resolve bangs: public built-in bangs always work, private app and custom bangs when authenticated
 	if strings.HasPrefix(rawQuery, "!") {
 		bangs := s.bangsForUser(r.Context(), user)
-		if target, ok := resolveBangURL(rawQuery, bangs); ok {
+		if target, b, ok := resolveBangURL(rawQuery, bangs); ok {
+			if user != nil && b.Source == "app" {
+				_ = s.store.RecordVisit(r.Context(), user.ID, model.HistoryEntry{
+					URL:     target,
+					Title:   b.Name,
+					IconURL: b.IconURL,
+				})
+			}
 			http.Redirect(w, r, target, http.StatusFound)
 			return
 		}
 	}
 
-	// Plain query fallback to configured default search engine
-	http.Redirect(w, r, formatSearchURL(s.cfg.SearchURL, rawQuery), http.StatusFound)
+	http.Redirect(w, r, formatSearchURL(s.cfg.Server.SearchURL, rawQuery), http.StatusFound)
 }
 
 func (s *Server) handleGoSuggest(w http.ResponseWriter, r *http.Request) {
@@ -89,12 +109,10 @@ func (s *Server) handleGoSuggest(w http.ResponseWriter, r *http.Request) {
 		suggestions = append(suggestions, val)
 	}
 
-	// Local bang and app suggestions
 	if strings.HasPrefix(trimmed, "!") {
 		partial := strings.ToLower(strings.TrimPrefix(trimmed, "!"))
 		if !strings.Contains(partial, " ") {
-			bangs := s.bangsForUser(r.Context(), user)
-			for _, b := range bangs {
+			for _, b := range s.bangsForUser(r.Context(), user) {
 				if partial == "" || strings.HasPrefix(b.Trigger, partial) || strings.Contains(strings.ToLower(b.Name), partial) {
 					add("!" + b.Trigger + " ")
 				}
@@ -107,16 +125,21 @@ func (s *Server) handleGoSuggest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Skip upstream search autocomplete for local ? LLM or > HA commands
 	if strings.HasPrefix(trimmed, "?") || strings.HasPrefix(trimmed, ">") {
 		writeSuggestJSON(w, rawQuery, suggestions)
 		return
 	}
 
-	// When authenticated, surface matching cluster apps and bangs first
 	if user != nil {
+		prefs, err := s.store.GetPrefs(r.Context(), user.ID)
+		if err != nil {
+			prefs = store.DefaultPrefs()
+		}
 		lowerQ := strings.ToLower(trimmed)
-		for _, app := range s.discoverer.Apps() {
+		for _, app := range s.resolvedApps(prefs) {
+			if app.Search == "exclude" {
+				continue
+			}
 			nameLower := strings.ToLower(app.Name)
 			bangLower := strings.ToLower(app.Bang)
 			if strings.Contains(nameLower, lowerQ) || (bangLower != "" && strings.HasPrefix(bangLower, lowerQ)) {
@@ -132,7 +155,6 @@ func (s *Server) handleGoSuggest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Proxy upstream SearXNG autocomplete with tight timeout
 	if suggestTmpl := s.effectiveSuggestURL(); suggestTmpl != "" {
 		upstream := s.fetchUpstreamSuggestions(r.Context(), suggestTmpl, trimmed)
 		for _, item := range upstream {
@@ -183,21 +205,9 @@ func (s *Server) handleOpenSearch(w http.ResponseWriter, r *http.Request) {
 			URL:    base + "/icons/veranda.svg",
 		},
 		URLs: []openSearchURL{
-			{
-				Type:     "text/html",
-				Method:   "get",
-				Template: base + "/go?q={searchTerms}",
-			},
-			{
-				Type:     "application/x-suggestions+json",
-				Method:   "get",
-				Template: base + "/go/suggest?q={searchTerms}",
-			},
-			{
-				Type:     "application/opensearchdescription+xml",
-				Rel:      "self",
-				Template: base + "/opensearch.xml",
-			},
+			{Type: "text/html", Method: "get", Template: base + "/go?q={searchTerms}"},
+			{Type: "application/x-suggestions+json", Method: "get", Template: base + "/go/suggest?q={searchTerms}"},
+			{Type: "application/opensearchdescription+xml", Rel: "self", Template: base + "/opensearch.xml"},
 		},
 	}
 
@@ -212,22 +222,21 @@ func (s *Server) handleOpenSearch(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(out)
 }
 
-func (s *Server) bangsForUser(ctx context.Context, user *store.User) []Bang {
+func (s *Server) bangsForUser(ctx context.Context, user *store.User) []model.Bang {
 	if user == nil {
 		return buildBangs(nil, nil)
 	}
-	apps := s.discoverer.Apps()
 	prefs, err := s.store.GetPrefs(ctx, user.ID)
 	if err != nil {
-		return buildBangs(apps, nil)
+		prefs = store.DefaultPrefs()
 	}
-	return buildBangs(apps, prefs.CustomBangs)
+	return buildBangs(s.resolvedApps(prefs), prefs.CustomBangs)
 }
 
-func resolveBangURL(rawQuery string, bangs []Bang) (string, bool) {
+func resolveBangURL(rawQuery string, bangs []model.Bang) (string, model.Bang, bool) {
 	trimmed := strings.TrimSpace(rawQuery)
 	if !strings.HasPrefix(trimmed, "!") {
-		return "", false
+		return "", model.Bang{}, false
 	}
 	rest := trimmed[1:]
 	var trigger, query string
@@ -238,7 +247,7 @@ func resolveBangURL(rawQuery string, bangs []Bang) (string, bool) {
 		trigger = strings.ToLower(rest)
 	}
 	if trigger == "" {
-		return "", false
+		return "", model.Bang{}, false
 	}
 
 	for _, b := range bangs {
@@ -247,16 +256,16 @@ func resolveBangURL(rawQuery string, bangs []Bang) (string, bool) {
 		}
 		if strings.Contains(b.URLTemplate, "{query}") {
 			if query != "" {
-				return strings.ReplaceAll(b.URLTemplate, "{query}", url.QueryEscape(query)), true
+				return strings.ReplaceAll(b.URLTemplate, "{query}", url.QueryEscape(query)), b, true
 			}
 			if u, err := url.Parse(b.URLTemplate); err == nil && u.Scheme != "" && u.Host != "" {
-				return u.Scheme + "://" + u.Host, true
+				return u.Scheme + "://" + u.Host, b, true
 			}
-			return strings.ReplaceAll(b.URLTemplate, "{query}", ""), true
+			return strings.ReplaceAll(b.URLTemplate, "{query}", ""), b, true
 		}
-		return b.URLTemplate, true
+		return b.URLTemplate, b, true
 	}
-	return "", false
+	return "", model.Bang{}, false
 }
 
 func formatSearchURL(template, query string) string {
@@ -272,14 +281,13 @@ func formatSearchURL(template, query string) string {
 }
 
 func (s *Server) effectiveSuggestURL() string {
-	if strings.EqualFold(s.cfg.SuggestURL, "off") || strings.EqualFold(s.cfg.SuggestURL, "none") {
+	if strings.EqualFold(s.cfg.Server.SuggestURL, "off") || strings.EqualFold(s.cfg.Server.SuggestURL, "none") {
 		return ""
 	}
-	if s.cfg.SuggestURL != "" {
-		return s.cfg.SuggestURL
+	if s.cfg.Server.SuggestURL != "" {
+		return s.cfg.Server.SuggestURL
 	}
-	// Derive SearXNG autocompleter automatically from VERANDA_SEARCH_URL when it is not Google
-	u, err := url.Parse(s.cfg.SearchURL)
+	u, err := url.Parse(s.cfg.Server.SearchURL)
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return ""
 	}
@@ -304,7 +312,7 @@ func (s *Server) fetchUpstreamSuggestions(parentCtx context.Context, tmpl, query
 		return nil
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Veranda/1.0")
+	req.Header.Set("User-Agent", "Veranda/2.0")
 
 	resp, err := s.suggestClient.Do(req)
 	if err != nil {
@@ -323,7 +331,6 @@ func (s *Server) fetchUpstreamSuggestions(parentCtx context.Context, tmpl, query
 }
 
 func parseOpenSearchSuggestions(body []byte) []string {
-	// Standard OpenSearch format: [query, ["s1", "s2", ...]]
 	var tuple []json.RawMessage
 	if err := json.Unmarshal(body, &tuple); err != nil {
 		return nil
@@ -334,7 +341,6 @@ func parseOpenSearchSuggestions(body []byte) []string {
 			return items
 		}
 	}
-	// Fallback if upstream returned flat string array
 	var flat []string
 	if err := json.Unmarshal(body, &flat); err == nil {
 		return flat
@@ -343,8 +349,8 @@ func parseOpenSearchSuggestions(body []byte) []string {
 }
 
 func (s *Server) requestBaseURL(r *http.Request) string {
-	if s.cfg.PublicURL != "" {
-		return strings.TrimRight(s.cfg.PublicURL, "/")
+	if s.cfg.Server.PublicURL != "" {
+		return strings.TrimRight(s.cfg.Server.PublicURL, "/")
 	}
 	scheme := "https"
 	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
@@ -364,6 +370,3 @@ func writeSuggestJSON(w http.ResponseWriter, query string, suggestions []string)
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode([]any{query, suggestions})
 }
-
-// Compile-time check that k8s.App import stays used
-var _ k8s.App

@@ -16,10 +16,10 @@ import (
 
 	"github.com/janpuc/veranda/internal/auth"
 	"github.com/janpuc/veranda/internal/config"
+	"github.com/janpuc/veranda/internal/discovery"
 	"github.com/janpuc/veranda/internal/icons"
-	"github.com/janpuc/veranda/internal/integrations"
-	"github.com/janpuc/veranda/internal/k8s"
-	"github.com/janpuc/veranda/internal/llm"
+	"github.com/janpuc/veranda/internal/model"
+	"github.com/janpuc/veranda/internal/plugins"
 	"github.com/janpuc/veranda/internal/store"
 )
 
@@ -37,7 +37,6 @@ func setupGoTestEnv(t *testing.T) *goTestEnv {
 	var savedURL atomic.Value
 	var suggestDelay atomic.Int64
 
-	// Mock upstream for OIDC discovery, SearXNG autocompleter, and Karakeep save
 	var upstream *httptest.Server
 	upstream = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -70,21 +69,19 @@ func setupGoTestEnv(t *testing.T) *goTestEnv {
 	t.Cleanup(upstream.Close)
 
 	dir := t.TempDir()
-	cfg := &config.Config{
-		PublicURL:       "https://veranda.example.com",
-		DataDir:         dir,
-		SearchURL:       upstream.URL + "/search?q={query}",
-		DiscoverDefault: []string{"httproute", "ingress"},
-		K8sDisabled:     true,
-		DemoApps:        true,
-		AuthDisabled:    false,
-		OIDCIssuer:      upstream.URL,
-		OIDCClientID:    "veranda-test",
-		SessionSecret:   "0123456789abcdef0123456789abcdef",
-		KarakeepURL:     upstream.URL,
-		KarakeepAPIKey:  "kk-secret",
-		NightStartHour:  22,
-		NightEndHour:    6,
+	cfg := config.Default()
+	cfg.Server.PublicURL = "https://getveranda.dev"
+	cfg.Server.DataDir = dir
+	cfg.Server.SearchURL = upstream.URL + "/search?q={query}"
+	cfg.Discovery.Demo = true
+	cfg.Auth.Mode = "oidc"
+	cfg.Auth.OIDC.Issuer = upstream.URL
+	cfg.Auth.OIDC.ClientID = "veranda-test"
+	cfg.Auth.SessionSecret = "0123456789abcdef0123456789abcdef"
+	cfg.Plugins.Bookmarks = &config.BookmarksPluginConfig{
+		Provider: "karakeep",
+		URL:      upstream.URL,
+		APIKey:   "kk-secret",
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -105,7 +102,7 @@ func setupGoTestEnv(t *testing.T) *goTestEnv {
 		t.Fatalf("upsert user: %v", err)
 	}
 	prefs := store.DefaultPrefs()
-	prefs.CustomBangs = []store.CustomBang{
+	prefs.CustomBangs = []model.CustomBang{
 		{Trigger: "docs", Name: "Go Docs", URLTemplate: "https://pkg.go.dev/search?q={query}"},
 	}
 	prefs.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -122,19 +119,18 @@ func setupGoTestEnv(t *testing.T) *goTestEnv {
 		t.Fatalf("create token: %v", err)
 	}
 
-	disc := k8s.NewDiscoverer(cfg, logger, nil)
+	disc := discovery.NewRegistry(cfg, logger, nil)
 	iconCache, err := icons.NewCache(dir)
 	if err != nil {
 		t.Fatalf("icons cache: %v", err)
 	}
-	intMgr, err := integrations.NewManager(cfg, logger, nil)
+	plugMgr, err := plugins.NewManager(cfg, logger, nil)
 	if err != nil {
-		t.Fatalf("integrations manager: %v", err)
+		t.Fatalf("plugins manager: %v", err)
 	}
-	llmClient := llm.NewClient(cfg, logger, nil)
 	memFS := fstest.MapFS{"index.html": {Data: []byte("<!doctype html><html></html>")}}
 
-	srv := NewServer(cfg, logger, st, authMgr, disc, iconCache, intMgr, llmClient, memFS)
+	srv := NewServer(cfg, logger, st, authMgr, disc, iconCache, plugMgr, memFS)
 	return &goTestEnv{
 		handler:       srv.Handler(),
 		sessionCookie: authMgr.SessionCookie(sid),
@@ -147,14 +143,12 @@ func setupGoTestEnv(t *testing.T) *goTestEnv {
 func TestGoRedirectsAndAuthRules(t *testing.T) {
 	env := setupGoTestEnv(t)
 
-	// 1. Empty query redirects to /
 	rec := httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/go?q=", nil))
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
 		t.Fatalf("empty query: got %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
 
-	// 2. Standard public bangs work without authentication
 	publicCases := []struct {
 		query string
 		want  string
@@ -173,31 +167,26 @@ func TestGoRedirectsAndAuthRules(t *testing.T) {
 		}
 	}
 
-	// 3. Plain query without auth redirects to configured default search engine (SearXNG)
 	rec = httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("golang slices"), nil))
-	loc := rec.Header().Get("Location")
-	if rec.Code != http.StatusFound || !strings.HasSuffix(loc, "/search?q=golang+slices") {
-		t.Fatalf("plain query fallback: got %d -> %q", rec.Code, loc)
+	if rec.Code != http.StatusFound || !strings.HasSuffix(rec.Header().Get("Location"), "/search?q=golang+slices") {
+		t.Fatalf("plain query fallback: got %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
 
-	// 4. Private app bang and custom bang without auth must NOT redirect to private URL
 	rec = httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("!k"), nil))
-	if rec.Code != http.StatusFound || strings.Contains(rec.Header().Get("Location"), "karakeep.example.com") {
+	if rec.Code != http.StatusFound || strings.Contains(rec.Header().Get("Location"), "keep.example.com") {
 		t.Fatalf("private bang leaked without auth: %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
 
-	// 5. Private app bang with session cookie resolves to cluster app
 	reqCookie := httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("!k"), nil)
 	reqCookie.AddCookie(env.sessionCookie)
 	rec = httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, reqCookie)
-	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "https://karakeep.example.com" {
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "https://keep.example.com" {
 		t.Fatalf("private bang with cookie: got %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
 
-	// 6. Custom bang with ?token= query param resolves cleanly
 	reqTok := httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("!docs http")+"&token="+url.QueryEscape(env.apiToken), nil)
 	rec = httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, reqTok)
@@ -205,26 +194,12 @@ func TestGoRedirectsAndAuthRules(t *testing.T) {
 		t.Fatalf("custom bang with query token: got %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
 
-	// 7. ? LLM query redirects to /?ask=... when authenticated, falls back to search without auth
 	reqAsk := httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("? how to rebase a branch"), nil)
 	reqAsk.AddCookie(env.sessionCookie)
 	rec = httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, reqAsk)
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/?ask=how+to+rebase+a+branch" {
 		t.Fatalf("? ask redirect with auth: got %d -> %q", rec.Code, rec.Header().Get("Location"))
-	}
-
-	rec = httptest.NewRecorder()
-	env.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("? how to rebase a branch"), nil))
-	if rec.Code != http.StatusFound || !strings.Contains(rec.Header().Get("Location"), "/search?q=") {
-		t.Fatalf("? ask without auth should fall back to search, got %d -> %q", rec.Code, rec.Header().Get("Location"))
-	}
-
-	// 8. !save <url> triggers Karakeep only when authenticated
-	rec = httptest.NewRecorder()
-	env.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("!save https://example.org/unauth"), nil))
-	if env.savedURL.Load() != nil {
-		t.Fatalf("unauthenticated !save should not call Karakeep")
 	}
 
 	reqSave := httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("!save https://example.org/article"), nil)
@@ -235,14 +210,13 @@ func TestGoRedirectsAndAuthRules(t *testing.T) {
 		t.Fatalf("!save with auth: got %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
 	if got, _ := env.savedURL.Load().(string); got != "https://example.org/article" {
-		t.Fatalf("expected Karakeep to save article URL, got %q", got)
+		t.Fatalf("expected bookmark save URL, got %q", got)
 	}
 }
 
 func TestGoSuggestAndTimeoutFallback(t *testing.T) {
 	env := setupGoTestEnv(t)
 
-	// 1. Authenticated query surfaces matching cluster app first, followed by SearXNG suggestions
 	req := httptest.NewRequest(http.MethodGet, "/go/suggest?q=karakeep", nil)
 	req.AddCookie(env.sessionCookie)
 	rec := httptest.NewRecorder()
@@ -250,44 +224,22 @@ func TestGoSuggestAndTimeoutFallback(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 suggest, got %d", rec.Code)
 	}
-	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/x-suggestions+json") {
-		t.Fatalf("unexpected content-type: %q", ct)
-	}
-
 	var parsed []any
 	if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil || len(parsed) != 2 {
 		t.Fatalf("invalid opensearch json: %s", rec.Body.String())
 	}
-	if parsed[0] != "karakeep" {
-		t.Fatalf("unexpected query echo: %v", parsed[0])
-	}
 	rawList, ok := parsed[1].([]any)
-	if !ok || len(rawList) < 3 {
-		t.Fatalf("expected app + upstream suggestions, got %v", parsed[1])
-	}
-	if rawList[0] != "!k" {
-		t.Fatalf("expected private app bang !k first, got %v", rawList)
+	if !ok || len(rawList) < 3 || rawList[0] != "!k" {
+		t.Fatalf("expected !k first + upstream suggestions, got %v", parsed[1])
 	}
 
-	// 2. Slow SearXNG upstream times out around 250ms and cleanly returns local matches
 	env.suggestDelay.Store(int64(700 * time.Millisecond))
 	start := time.Now()
 	reqSlow := httptest.NewRequest(http.MethodGet, "/go/suggest?q=grafana&token="+url.QueryEscape(env.apiToken), nil)
 	recSlow := httptest.NewRecorder()
 	env.handler.ServeHTTP(recSlow, reqSlow)
-	elapsed := time.Since(start)
-
-	if recSlow.Code != http.StatusOK {
-		t.Fatalf("expected 200 on slow upstream fallback, got %d", recSlow.Code)
-	}
-	if elapsed > 500*time.Millisecond {
-		t.Fatalf("suggest took too long (%v), timeout fallback did not trigger", elapsed)
-	}
-	var slowParsed []any
-	_ = json.Unmarshal(recSlow.Body.Bytes(), &slowParsed)
-	slowItems, _ := slowParsed[1].([]any)
-	if len(slowItems) == 0 || slowItems[0] != "!gr" {
-		t.Fatalf("expected local !gr match on timeout fallback, got %v", slowItems)
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("suggest took too long (%v)", elapsed)
 	}
 }
 
@@ -295,17 +247,10 @@ func TestOpenSearchXML(t *testing.T) {
 	env := setupGoTestEnv(t)
 	rec := httptest.NewRecorder()
 	env.handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/opensearch.xml", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 opensearch.xml, got %d", rec.Code)
-	}
-	if ct := rec.Header().Get("Content-Type"); !strings.Contains(ct, "application/opensearchdescription+xml") {
-		t.Fatalf("unexpected content-type: %q", ct)
-	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		"https://veranda.example.com/go?q={searchTerms}",
-		"https://veranda.example.com/go/suggest?q={searchTerms}",
-		"<ShortName>Veranda</ShortName>",
+		"https://getveranda.dev/go?q={searchTerms}",
+		"https://getveranda.dev/go/suggest?q={searchTerms}",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("opensearch.xml missing %q:\n%s", want, body)

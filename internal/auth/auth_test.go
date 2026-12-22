@@ -11,23 +11,23 @@ import (
 	"github.com/janpuc/veranda/internal/store"
 )
 
-func TestSignedCookiesAndBearerAuth(t *testing.T) {
+func TestSignedCookiesBearerAndForwardAuth(t *testing.T) {
 	st, err := store.Open(t.TempDir())
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	defer st.Close()
 
-	cfg := &config.Config{
-		PublicURL:         "https://veranda.example.com",
-		AuthDisabled:      false,
-		OIDCAllowedGroups: []string{"homelab"},
-		SessionSecret:     "0123456789abcdef0123456789abcdef",
-	}
+	cfg := config.Default()
+	cfg.Server.PublicURL = "https://veranda.example.com"
+	cfg.Auth.Mode = "oidc"
+	cfg.Auth.OIDC.AllowedGroups = []string{"homelab"}
+	cfg.Auth.SessionSecret = "0123456789abcdef0123456789abcdef"
+
 	m := &Manager{
 		cfg:    cfg,
 		store:  st,
-		secret: []byte(cfg.SessionSecret),
+		secret: []byte(cfg.Auth.SessionSecret),
 		secure: true,
 	}
 
@@ -37,42 +37,51 @@ func TestSignedCookiesAndBearerAuth(t *testing.T) {
 		t.Fatalf("upsert user: %v", err)
 	}
 
-	// Signed cookie roundtrip
 	sid, err := st.CreateSession(ctx, u.ID, time.Hour)
 	if err != nil {
 		t.Fatalf("create session: %v", err)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/state.json", nil)
-	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: m.signValue(sid)})
-	got := m.ResolveUser(req)
-	if got == nil || got.ID != "user-1" {
+	req.AddCookie(m.SessionCookie(sid))
+	if got := m.ResolveUser(req); got == nil || got.ID != "user-1" {
 		t.Fatalf("expected cookie user-1, got %+v", got)
 	}
 
-	// Tampered cookie rejected
 	badReq := httptest.NewRequest(http.MethodGet, "/api/state.json", nil)
 	badReq.AddCookie(&http.Cookie{Name: sessionCookieName, Value: m.signValue(sid) + "x"})
 	if m.ResolveUser(badReq) != nil {
 		t.Fatalf("expected tampered cookie to fail")
 	}
 
-	// Bearer token auth
 	_, plain, err := st.CreateAPIToken(ctx, u.ID, "ext")
 	if err != nil {
 		t.Fatalf("create token: %v", err)
 	}
 	tokReq := httptest.NewRequest(http.MethodGet, "/api/state.json", nil)
 	tokReq.Header.Set("Authorization", "Bearer "+plain)
-	gotTok := m.ResolveUser(tokReq)
-	if gotTok == nil || gotTok.ID != "user-1" {
-		t.Fatalf("expected bearer user-1, got %+v", gotTok)
+	if got := m.ResolveUser(tokReq); got == nil || got.ID != "user-1" {
+		t.Fatalf("expected bearer user-1, got %+v", got)
 	}
 
-	// Group check
-	if !m.isGroupAllowed([]string{"Homelab"}) {
-		t.Fatalf("expected case-insensitive group match")
+	// Forward-auth mode
+	faCfg := config.Default()
+	faCfg.Auth.Mode = "forward_auth"
+	faCfg.Auth.ForwardAuth.AllowedGroups = []string{"admins"}
+	faMgr, err := New(ctx, faCfg, st)
+	if err != nil {
+		t.Fatalf("new forward_auth manager: %v", err)
 	}
-	if m.isGroupAllowed([]string{"other"}) {
-		t.Fatalf("expected non-matching group to be denied")
+	faReq := httptest.NewRequest(http.MethodGet, "/api/state.json", nil)
+	faReq.Header.Set("Remote-User", "jdoe")
+	faReq.Header.Set("Remote-Email", "jdoe@example.com")
+	faReq.Header.Set("Remote-Groups", "users, admins")
+	if got := faMgr.ResolveUser(faReq); got == nil || got.ID != "jdoe" {
+		t.Fatalf("expected forward_auth user jdoe, got %+v", got)
+	}
+	faDenied := httptest.NewRequest(http.MethodGet, "/api/state.json", nil)
+	faDenied.Header.Set("Remote-User", "guest")
+	faDenied.Header.Set("Remote-Groups", "guests")
+	if got := faMgr.ResolveUser(faDenied); got != nil {
+		t.Fatalf("expected denied forward_auth group, got %+v", got)
 	}
 }

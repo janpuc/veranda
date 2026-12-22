@@ -107,6 +107,15 @@ func TestStateETagPrefsAndHistory(t *testing.T) {
 	if recPrefs.Code != http.StatusOK {
 		t.Fatalf("expected 200 prefs save, got %d: %s", recPrefs.Code, recPrefs.Body.String())
 	}
+	var savedPrefs struct {
+		DockRecentCount int `json:"dockRecentCount"`
+	}
+	if err := json.Unmarshal(recPrefs.Body.Bytes(), &savedPrefs); err != nil {
+		t.Fatalf("decode saved prefs: %v", err)
+	}
+	if savedPrefs.DockRecentCount != -1 {
+		t.Fatalf("expected omitted dockRecentCount to default to -1, got %d", savedPrefs.DockRecentCount)
+	}
 
 	// Notes plugin disabled by default
 	if state.Config.NotesEnabled {

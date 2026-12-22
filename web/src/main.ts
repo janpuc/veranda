@@ -40,6 +40,7 @@ import {
   hostOfUrl,
   loadLocalHistory,
   mergeHistory,
+  recentBrowserAppVisits,
   recordVisit,
   saveLocalHistory,
   searchBrowserHistory,
@@ -178,6 +179,7 @@ handleInitialQueryParams();
 // --- Background Hydration ---
 if (isExtensionContext()) {
   syncExtensionSearchConfig(loadExtensionConfig());
+  void hydrateBrowserRecentApps();
 }
 void listLocalWallpapers().then((walls) => {
   localWallpapers = walls;
@@ -281,9 +283,54 @@ function effectiveDockLimits(): { maxPinned: number; recentCount: number } {
   };
 }
 
+function fitDockLimits(desiredPinned: number, desiredRecent: number): { maxPinned: number; recentCount: number } {
+  const vw = Math.max(320, window.innerWidth || 1280);
+  const showLabels = Boolean(state.prefs.dockShowLabels);
+
+  let shellPad = 48;
+  let dockChrome = 24;
+  let gap = 6;
+  let sepWidth = 13;
+  let tileWidth = showLabels ? 74 : 54;
+
+  if (vw <= 720) {
+    shellPad = vw <= 360 ? 20 : 28;
+    dockChrome = 18;
+    tileWidth = showLabels ? 68 : 50;
+  }
+  if (vw <= 410 && !showLabels) {
+    gap = 4;
+    sepWidth = 9;
+    tileWidth = vw <= 360 ? 46 : 48;
+  }
+
+  const usable = Math.max(tileWidth, vw - shellPad - dockChrome);
+  const step = tileWidth + gap;
+  const totalWithoutSep = Math.max(1, Math.floor((usable + gap) / step));
+  const sepAllowance = sepWidth + gap * 2;
+  const totalWithSep = Math.max(2, Math.floor((usable - sepAllowance + gap) / step));
+
+  if (desiredRecent <= 0) {
+    return {
+      maxPinned: Math.min(desiredPinned, totalWithoutSep),
+      recentCount: 0,
+    };
+  }
+
+  if (desiredPinned + desiredRecent <= totalWithSep) {
+    return { maxPinned: desiredPinned, recentCount: desiredRecent };
+  }
+
+  const maxRecentCap = totalWithSep <= 6 ? 2 : 3;
+  const recentCount = Math.min(desiredRecent, maxRecentCap, Math.max(1, Math.floor(totalWithSep / 3)));
+  const maxPinned = Math.min(desiredPinned, Math.max(1, totalWithSep - recentCount));
+  return { maxPinned, recentCount };
+}
+
 function computeDock(): { pinned: AppItem[]; recent: AppItem[] } {
   const profApps = appsForProfile(activeProfile().id);
-  const { maxPinned, recentCount } = effectiveDockLimits();
+  const desired = effectiveDockLimits();
+  const { maxPinned, recentCount } = fitDockLimits(desired.maxPinned, desired.recentCount);
 
   const included = profApps.filter((a) => a.dock === "include");
   const autoApps = profApps.filter((a) => a.dock === "auto");
@@ -602,6 +649,12 @@ function renderDock(): void {
       hideDockTooltip();
       trackLaunch({ url: app.url, appId: app.id, title: app.name, iconUrl: app.iconUrl });
     });
+    a.addEventListener("auxclick", (ev) => {
+      if (ev.button === 1) {
+        hideDockTooltip();
+        trackLaunch({ url: app.url, appId: app.id, title: app.name, iconUrl: app.iconUrl });
+      }
+    });
 
     const img = el("img", "dock-icon");
     img.alt = "";
@@ -645,6 +698,14 @@ function openDestination(info: { url: string; appId?: string; title?: string; ic
 
 // --- Background Sync & Preferences ---
 
+async function hydrateBrowserRecentApps(): Promise<void> {
+  const browserVisits = await recentBrowserAppVisits(state.apps || []);
+  if (browserVisits.length === 0) return;
+  historyEntries = mergeHistory(historyEntries, browserVisits);
+  saveLocalHistory(historyEntries);
+  renderDock();
+}
+
 async function syncFromServer(): Promise<void> {
   if (isPrefsDirty()) {
     const merged = await pushPrefs(state.prefs);
@@ -669,6 +730,7 @@ async function syncFromServer(): Promise<void> {
     saveLocalHistory(historyEntries);
     saveCachedState(state);
     renderAll();
+    void hydrateBrowserRecentApps();
     if (activeSheet === "apps") openAppsSheetContent();
     if (activeSheet === "weather" && state.weather) renderWeatherSheet(elSheetTitle, elSheetBody, state.weather);
   }
@@ -791,11 +853,9 @@ function maybePromotePrefixToChip(): boolean {
     return true;
   };
 
-  const aiMatch = raw.match(/^\?\s+(.*)$/);
-  if (aiMatch) return promote({ kind: "ai" }, aiMatch[1]);
-
-  const sceneMatch = state.config.actionsEnabled ? raw.match(/^>\s+(.*)$/) : null;
-  if (sceneMatch) return promote({ kind: "scene" }, sceneMatch[1]);
+  if (raw.startsWith("?") && raw.length > 1) {
+    return promote({ kind: "ai" }, raw.slice(1).replace(/^\s+/, ""));
+  }
 
   const saveMatch = state.config.bookmarksEnabled ? raw.match(/^!save\s+(.*)$/i) : null;
   if (saveMatch) return promote({ kind: "save" }, saveMatch[1]);
@@ -804,6 +864,16 @@ function maybePromotePrefixToChip(): boolean {
   if (cmdMatch) {
     const cmd = (state.commands || []).find((c) => c.trigger.toLowerCase() === cmdMatch[1].toLowerCase());
     if (cmd) return promote({ kind: "command", cmd }, cmdMatch[2]);
+  }
+
+  if (state.config.actionsEnabled && raw.startsWith(">") && raw.length > 1) {
+    const lowerRaw = raw.toLowerCase();
+    const matchesCustomTrigger = (state.commands || []).some(
+      (c) => c.trigger.startsWith(">") && c.trigger.toLowerCase().startsWith(lowerRaw)
+    );
+    if (!matchesCustomTrigger) {
+      return promote({ kind: "scene" }, raw.slice(1).replace(/^\s+/, ""));
+    }
   }
 
   const leadBang = extractLeadingBang(raw, state.bangs || []);
@@ -1401,7 +1471,7 @@ function openSheet(kind: "apps" | "notes" | "settings" | "weather"): void {
   elSheet.classList.remove("hidden");
 
   if (kind === "apps") openAppsSheetContent();
-  else if (kind === "notes") void renderNotesSheet({ titleEl: elSheetTitle, bodyEl: elSheetBody, provider: state.config.notesProvider, showToast });
+  else if (kind === "notes") renderNotesSheet({ titleEl: elSheetTitle, bodyEl: elSheetBody, provider: state.config.notesProvider, showToast, closeSheet });
   else if (kind === "weather" && state.weather) renderWeatherSheet(elSheetTitle, elSheetBody, state.weather);
   else if (kind === "settings") {
     if (isExtensionContext() && !loadExtensionConfig().serverUrl) settingsTab = "sync";
@@ -1520,8 +1590,22 @@ function bindEvents(): void {
     if (e.key.length === 1) elCmdInput.focus();
   });
 
+  // Block iOS Safari pinch-zoom gestures on the locked canvas
+  document.addEventListener("gesturestart", (e) => e.preventDefault(), { passive: false });
+  document.addEventListener("gesturechange", (e) => e.preventDefault(), { passive: false });
+  document.addEventListener(
+    "touchmove",
+    (e) => {
+      if (e.touches.length > 1) e.preventDefault();
+    },
+    { passive: false }
+  );
+
   window.addEventListener("online", () => void syncFromServer());
-  window.addEventListener("resize", () => void renderWallpaper());
+  window.addEventListener("resize", () => {
+    renderDock();
+    void renderWallpaper();
+  });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
       renderClockAndDate();

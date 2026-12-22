@@ -29,7 +29,7 @@ func (s *Server) handleGo(w http.ResponseWriter, r *http.Request) {
 
 	// Authenticated-only address-bar workflows
 	if user != nil {
-		if strings.HasPrefix(rawQuery, "? ") {
+		if strings.HasPrefix(rawQuery, "?") {
 			askQuery := strings.TrimSpace(rawQuery[1:])
 			if askQuery != "" {
 				http.Redirect(w, r, "/?ask="+url.QueryEscape(askQuery), http.StatusFound)

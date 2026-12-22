@@ -149,6 +149,11 @@ function renderAppsList(container: HTMLElement, deps: AppsSheetDeps): void {
         }
         deps.onTrackLaunch({ url: app.url, appId: app.id, title: app.name, iconUrl: app.iconUrl });
       });
+      card.addEventListener("auxclick", (ev) => {
+        if (ev.button === 1 && !sheetState.editMode) {
+          deps.onTrackLaunch({ url: app.url, appId: app.id, title: app.name, iconUrl: app.iconUrl });
+        }
+      });
 
       const img = el("img", "dock-icon");
       img.alt = "";

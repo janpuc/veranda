@@ -1,5 +1,5 @@
 import { getCachedETag, isExtensionContext, loadExtensionConfig, setCachedETag } from "./storage";
-import type { AISource, APITokenItem, BookmarkItem, HistoryEntry, NoteItem, Prefs, Tone, VerandaState } from "./types";
+import type { AISource, APITokenItem, BookmarkItem, HistoryEntry, Prefs, Tone, VerandaState } from "./types";
 
 export interface StateFetchResult {
   status: "ok" | "not_modified" | "unauthorized" | "offline" | "unconfigured";
@@ -162,11 +162,6 @@ export async function streamAIAsk(
       } catch {}
     }
   }
-}
-
-export async function listNotes(): Promise<NoteItem[]> {
-  const data = await apiJSON<{ notes?: NoteItem[] }>("/api/notes");
-  return data?.notes || [];
 }
 
 export const createNote = (text: string): Promise<boolean> =>

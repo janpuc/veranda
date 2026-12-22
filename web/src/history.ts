@@ -179,6 +179,46 @@ export async function requestBrowserHistoryPermission(): Promise<boolean> {
   }
 }
 
+export async function recentBrowserAppVisits(apps: AppItem[]): Promise<HistoryEntry[]> {
+  const api = extApi();
+  if (!isExtensionContext() || !api?.history || !loadExtensionConfig().browserHistoryEnabled || apps.length === 0) {
+    return [];
+  }
+  const byCanon = new Map(apps.map((a) => [canonicalUrl(a.url), a]));
+  const byHost = new Map<string, AppItem>();
+  for (const a of apps) {
+    const h = hostOfUrl(a.url);
+    if (h && !byHost.has(h)) byHost.set(h, a);
+  }
+  try {
+    const items = await api.history.search({
+      text: "",
+      maxResults: 80,
+      startTime: Date.now() - 14 * 24 * 60 * 60 * 1000,
+    });
+    const out: HistoryEntry[] = [];
+    const seen = new Set<string>();
+    for (const it of items) {
+      if (!it.url || !/^https?:\/\//i.test(it.url) || isSearchResultUrl(it.url)) continue;
+      const app = byCanon.get(canonicalUrl(it.url)) || byHost.get(hostOfUrl(it.url));
+      if (!app || seen.has(app.id)) continue;
+      seen.add(app.id);
+      out.push({
+        url: app.url,
+        appId: app.id,
+        title: app.name,
+        host: hostOfUrl(app.url),
+        iconUrl: app.iconUrl,
+        visitCount: it.visitCount || 1,
+        lastVisitedAt: it.lastVisitTime ? new Date(it.lastVisitTime).toISOString() : new Date().toISOString(),
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
 export async function searchBrowserHistory(query: string): Promise<HistoryEntry[]> {
   const api = extApi();
   if (!isExtensionContext() || !api) return [];

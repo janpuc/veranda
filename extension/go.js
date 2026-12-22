@@ -95,7 +95,7 @@ function resolveBang(q, bangs) {
     return;
   }
 
-  if (q.startsWith("? ")) {
+  if (q.startsWith("?")) {
     const ask = q.slice(1).trim();
     if (ask) {
       window.location.replace(`./index.html?ask=${encodeURIComponent(ask)}`);

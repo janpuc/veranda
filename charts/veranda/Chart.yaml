@@ -2,8 +2,8 @@ apiVersion: v2
 name: veranda
 description: A quiet, 0 ms offline-first personal startpage and homelab portal
 type: application
-version: 0.6.0
-appVersion: "0.6.0"
+version: 0.6.1
+appVersion: "0.6.1"
 home: https://getveranda.dev
 sources:
   - https://github.com/janpuc/veranda

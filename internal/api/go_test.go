@@ -215,6 +215,14 @@ func TestGoRedirectsAndAuthRules(t *testing.T) {
 		t.Fatalf("? ask redirect with auth: got %d -> %q", rec.Code, rec.Header().Get("Location"))
 	}
 
+	reqAskNoSpace := httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("?rebase"), nil)
+	reqAskNoSpace.AddCookie(env.sessionCookie)
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, reqAskNoSpace)
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/?ask=rebase" {
+		t.Fatalf("?ask without space redirect with auth: got %d -> %q", rec.Code, rec.Header().Get("Location"))
+	}
+
 	reqSave := httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("!save https://example.org/article"), nil)
 	reqSave.AddCookie(env.sessionCookie)
 	rec = httptest.NewRecorder()

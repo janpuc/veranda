@@ -287,7 +287,7 @@ func (s *Server) resolvedApps(prefs model.Prefs) []model.App {
 
 func (s *Server) handleSavePrefs(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
-	var incoming model.Prefs
+	incoming := store.DefaultPrefs()
 	if err := decodeJSON(r, 256*1024, &incoming); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json payload")
 		return

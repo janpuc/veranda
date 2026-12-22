@@ -143,12 +143,6 @@ export interface WallpaperItem {
   clockHeight?: number;
 }
 
-export interface NoteItem {
-  id: string;
-  text: string;
-  createdAt?: string;
-}
-
 export interface AISource {
   title: string;
   url: string;

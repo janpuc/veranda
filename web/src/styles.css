@@ -70,14 +70,26 @@ html,
 body {
   margin: 0;
   padding: 0;
+  position: fixed;
+  inset: 0;
   width: 100%;
   height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
+  touch-action: none;
+  -webkit-text-size-adjust: 100%;
   font-family: var(--font-ui);
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
   user-select: none;
+}
+
+button,
+a,
+input,
+textarea,
+select {
+  touch-action: manipulation;
 }
 
 button,
@@ -310,6 +322,8 @@ html[data-night="true"] .night-veil {
   min-width: 190px;
   max-height: 320px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   padding: 6px;
   border-radius: 16px;
   background: var(--glass-bg-strong);
@@ -664,6 +678,8 @@ html[data-tone="light"] .active-chip {
   z-index: 30;
   max-height: min(44dvh, 410px);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   border-radius: 18px;
   background: var(--glass-bg-strong);
   border: 1px solid var(--glass-border-strong);
@@ -962,12 +978,7 @@ html[data-tone="light"] .suggestion-badge.searchable {
   box-shadow: var(--glass-inset), var(--glass-shadow);
   backdrop-filter: blur(26px) saturate(160%);
   -webkit-backdrop-filter: blur(26px) saturate(160%);
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.dock::-webkit-scrollbar {
-  display: none;
+  overflow: hidden;
 }
 
 .dock:empty {
@@ -1127,6 +1138,8 @@ html[data-tone="light"] .suggestion-badge.searchable {
 .sheet-body {
   padding: 16px 20px 22px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -1374,6 +1387,8 @@ html[data-tone="light"] .suggestion-badge.searchable {
 
 .weather-hourly-scroll {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x;
   scrollbar-width: none;
   scroll-snap-type: x proximity;
   -webkit-overflow-scrolling: touch;
@@ -1537,15 +1552,34 @@ html[data-tone="light"] .note-composer {
   background: rgba(255, 255, 255, 0.62);
 }
 
-.note-card {
-  padding: 11px 13px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
+.note-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.note-shortcut-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.note-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: var(--text-sec);
+  background: var(--surface-card);
   border: 1px solid var(--glass-border);
-  font-size: 0.88rem;
-  line-height: 1.48;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 
 .settings-block {
@@ -1592,6 +1626,8 @@ html[data-tone="light"] .note-composer {
   border-right: 1px solid var(--glass-border);
   background: rgba(0, 0, 0, 0.14);
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 
 html[data-tone="light"] .settings-nav {
@@ -1649,6 +1685,8 @@ html[data-tone="light"] .settings-nav-btn.active {
 .settings-pane {
   padding: 20px 24px 26px;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -2059,8 +2097,9 @@ html[data-tone="light"] .switch-track {
   }
 
   .dock {
-    width: 100%;
-    justify-content: flex-start;
+    width: auto;
+    max-width: 100%;
+    justify-content: center;
     padding: 8px;
     border-radius: 20px;
   }
@@ -2118,6 +2157,8 @@ html[data-tone="light"] .switch-track {
     border-bottom: 1px solid var(--glass-border);
     padding: 10px 12px;
     overflow-x: auto;
+    overscroll-behavior-x: contain;
+    touch-action: pan-x;
     scrollbar-width: none;
   }
 
@@ -2148,7 +2189,7 @@ html[data-tone="light"] .switch-track {
   .command-input,
   .text-input,
   .mini-select,
-  .notes-area {
+  .note-composer {
     font-size: 16px;
   }
 
@@ -2156,5 +2197,48 @@ html[data-tone="light"] .switch-track {
   .mini-select,
   .btn {
     min-height: 44px;
+  }
+}
+
+@media (max-width: 410px) {
+  .dock {
+    gap: 4px;
+    padding: 7px 8px;
+  }
+
+  .dock-sep {
+    margin: 0 4px;
+  }
+
+  .dock-item {
+    width: 48px;
+    height: 48px;
+    flex: 0 0 48px;
+  }
+
+  .dock-icon {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+@media (max-width: 360px) {
+  .shell {
+    padding:
+      calc(var(--safe-top) + 10px)
+      calc(var(--safe-right) + 10px)
+      calc(var(--safe-bottom) + 12px)
+      calc(var(--safe-left) + 10px);
+  }
+
+  .dock-item {
+    width: 46px;
+    height: 46px;
+    flex: 0 0 46px;
+  }
+
+  .dock-icon {
+    width: 32px;
+    height: 32px;
   }
 }

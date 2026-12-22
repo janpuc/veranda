@@ -4,6 +4,8 @@
 
 Veranda opens instantly from local cache (even offline), keeps your homelab services organized automatically via Kubernetes or Docker, and stays calm until you type. No blinking status walls, no heavy SPA hydration, under 25 MB RAM.
 
+[Website & Docs](https://janpuc.github.io/veranda/) · [Releases](https://github.com/janpuc/veranda/releases) · [Architecture ADRs](docs/decisions/README.md)
+
 ![Veranda Alpine Dusk depth scene with dock and command bar](docs/images/alpine-dusk.webp)
 
 ## Gallery
@@ -47,15 +49,19 @@ volumes:
   veranda_data:
 ```
 
-### Kubernetes
+### Kubernetes (Helm OCI Chart)
 
-1. Install the `VerandaEntry` CRD for GitOps external entries and secret-backed fields:
-   ```bash
-   kubectl apply -f deploy/crd-verandaentry.yaml
-   ```
-2. Customize and apply [deploy/kubernetes.yaml](deploy/kubernetes.yaml).
+The Helm chart bundles the `VerandaEntry` CRD (`charts/veranda/crds/verandaentry.yaml`), a hardened non-root Deployment, RBAC, PVC, and optional Gateway API `HTTPRoute`, `Ingress`, and `ServiceMonitor`:
 
-Veranda watches Gateway API `HTTPRoute`, `Ingress`, `Service`, and `VerandaEntry` resources across namespaces, deduplicates split-horizon routes automatically, and caches brand icons locally on `/data`.
+```bash
+helm install veranda oci://ghcr.io/janpuc/charts/veranda \
+  --namespace veranda --create-namespace \
+  --set config.server.publicUrl="https://veranda.example.com" \
+  --set route.enabled=true \
+  --set route.hostnames[0]="veranda.example.com"
+```
+
+Plain manifests remain available in [deploy/crd-verandaentry.yaml](deploy/crd-verandaentry.yaml) and [deploy/kubernetes.yaml](deploy/kubernetes.yaml). Veranda watches Gateway API `HTTPRoute`, `Ingress`, `Service`, and `VerandaEntry` resources across namespaces, deduplicates split-horizon routes automatically, and caches brand icons locally on `/data`.
 
 ### Try Locally with Demo Apps
 
@@ -90,13 +96,15 @@ Browsers also auto-detect Veranda via `/opensearch.xml`. Public bangs and defaul
 
 ## Browser Extension (0 ms New Tab)
 
-Download `veranda-extension-chromium.zip` or `veranda-extension-firefox.zip` from [GitHub Releases](https://github.com/janpuc/veranda/releases), or build locally:
+Download `veranda-extension-chromium.zip`, `veranda-extension-firefox.zip`, or `veranda-safari-macos.zip` from [GitHub Releases](https://github.com/janpuc/veranda/releases), or build locally:
 
 ```bash
 make extension
+# Optional: wrap extension/safari into a macOS and iOS Xcode project on macOS
+./extension/build-safari-app.sh --open
 ```
 
-Load `extension/chromium` unpacked in Chrome, Dia, Ardia, or Brave (or `extension/firefox/manifest.json` in Firefox). Click the Veranda toolbar icon or open Settings to configure:
+Load `extension/chromium` unpacked in Chrome, Dia, Ardia, or Brave (or `extension/firefox/manifest.json` in Firefox). Installing the extension registers **Veranda** as a browser search engine automatically (just like Kagi) and routes address-bar searches straight to your server's `/go` endpoint via local Manifest V3 redirect rules (or resolves bangs locally in 0 ms before a server is configured). On Safari (which does not support `chrome_settings_overrides`), Veranda intercepts your chosen Safari fallback engine (default: Ecosia, just like Kagi for Safari) and routes queries to `/go`. Click the Veranda toolbar icon or open Settings to configure:
 
 1. Your Veranda server URL and a Personal API token (created in Veranda web Settings -> **Sync & Account**).
 2. Optional browser-local default profile (for example pinning Work on a work laptop).

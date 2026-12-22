@@ -21,8 +21,16 @@ export interface LocalWallpaperRecord {
   createdAt: number;
 }
 
+export function isSafariExtension(): boolean {
+  return window.location.protocol === "safari-web-extension:";
+}
+
 export function isExtensionContext(): boolean {
-  return window.location.protocol === "chrome-extension:" || window.location.protocol === "moz-extension:";
+  return (
+    window.location.protocol === "chrome-extension:" ||
+    window.location.protocol === "moz-extension:" ||
+    isSafariExtension()
+  );
 }
 
 export function loadCachedState(): VerandaState {
@@ -103,6 +111,7 @@ export function saveBootHint(tone: Tone, themeColor: string, clockStyle: string,
 }
 
 export function loadExtensionConfig(): ExtensionSyncConfig {
+  const defaultSafariEngine = isSafariExtension() ? "ecosia" : "off";
   try {
     const raw = localStorage.getItem(EXT_KEY);
     if (raw) {
@@ -112,28 +121,68 @@ export function loadExtensionConfig(): ExtensionSyncConfig {
         token: parsed.token || "",
         browserHistoryEnabled: Boolean(parsed.browserHistoryEnabled),
         defaultProfile: parsed.defaultProfile || "",
+        safariInterceptEngine: parsed.safariInterceptEngine || defaultSafariEngine,
       };
     }
   } catch {
     // Ignore
   }
-  return { serverUrl: "", token: "", browserHistoryEnabled: false, defaultProfile: "" };
+  return {
+    serverUrl: "",
+    token: "",
+    browserHistoryEnabled: false,
+    defaultProfile: "",
+    safariInterceptEngine: defaultSafariEngine,
+  };
+}
+
+export function syncExtensionSearchConfig(cfg: ExtensionSyncConfig): void {
+  if (!isExtensionContext()) return;
+  const g = globalThis as unknown as {
+    chrome?: {
+      storage?: { local?: { set?: (items: Record<string, unknown>) => Promise<void> | void } };
+      runtime?: { sendMessage?: (msg: unknown) => Promise<void> | void };
+    };
+    browser?: {
+      storage?: { local?: { set?: (items: Record<string, unknown>) => Promise<void> | void } };
+      runtime?: { sendMessage?: (msg: unknown) => Promise<void> | void };
+    };
+  };
+  const api = g.browser || g.chrome;
+  const payload = {
+    serverUrl: cfg.serverUrl.trim().replace(/\/+$/, ""),
+    token: cfg.token.trim(),
+    safariInterceptEngine: cfg.safariInterceptEngine || (isSafariExtension() ? "ecosia" : "off"),
+  };
+  try {
+    void api?.storage?.local?.set?.({ verandaSearchConfig: payload });
+  } catch {
+    // Ignore storage errors outside extension runtime
+  }
+  try {
+    const res = api?.runtime?.sendMessage?.({ type: "veranda:syncSearchRules", ...payload });
+    if (res && typeof (res as Promise<void>).catch === "function") {
+      void (res as Promise<void>).catch(() => {});
+    }
+  } catch {
+    // Ignore when background worker is waking up
+  }
 }
 
 export function saveExtensionConfig(cfg: ExtensionSyncConfig): void {
+  const normalized: ExtensionSyncConfig = {
+    serverUrl: cfg.serverUrl.trim().replace(/\/+$/, ""),
+    token: cfg.token.trim(),
+    browserHistoryEnabled: Boolean(cfg.browserHistoryEnabled),
+    defaultProfile: (cfg.defaultProfile || "").trim(),
+    safariInterceptEngine: cfg.safariInterceptEngine || (isSafariExtension() ? "ecosia" : "off"),
+  };
   try {
-    localStorage.setItem(
-      EXT_KEY,
-      JSON.stringify({
-        serverUrl: cfg.serverUrl.trim().replace(/\/+$/, ""),
-        token: cfg.token.trim(),
-        browserHistoryEnabled: Boolean(cfg.browserHistoryEnabled),
-        defaultProfile: (cfg.defaultProfile || "").trim(),
-      })
-    );
+    localStorage.setItem(EXT_KEY, JSON.stringify(normalized));
   } catch {
     // Ignore
   }
+  syncExtensionSearchConfig(normalized);
 }
 
 function openIDB(): Promise<IDBDatabase> {

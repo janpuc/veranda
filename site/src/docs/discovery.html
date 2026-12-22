@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Discovery &amp; VerandaEntry CRD - Veranda Docs</title>
+    <meta name="description" content="Auto-discover Kubernetes HTTPRoutes, Ingresses, Services, VerandaEntry CRDs, Docker labels, and static apps." />
+    <link rel="icon" type="image/svg+xml" href="../assets/veranda.svg" />
+    <link rel="stylesheet" href="../assets/site.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <div class="nav-inner">
+        <a class="brand" href="../">
+          <img src="../assets/veranda.svg" alt="" />
+          <span>Veranda</span>
+        </a>
+        <nav class="nav-links">
+          <a class="active" href="./">Docs</a>
+          <a href="https://github.com/janpuc/veranda/releases">Releases</a>
+          <a href="https://github.com/janpuc/veranda">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <div class="docs-layout">
+      <aside class="docs-sidebar" aria-label="Documentation">
+        <span class="docs-sidebar-label">Guide</span>
+        <a href="./">Getting Started</a>
+        <a href="./configuration.html">Configuration</a>
+        <a class="active" href="./discovery.html">Discovery &amp; CRD</a>
+        <a href="./plugins.html">Plugins</a>
+        <a href="./extension.html">Extension &amp; /go</a>
+      </aside>
+
+      <main class="docs-content">
+        <h1>Discovery &amp; VerandaEntry CRD</h1>
+        <p>
+          Veranda merges apps from three sources: Kubernetes informers, Docker container labels, and static entries in
+          <code>veranda.yaml</code>. Brand icons are fetched from Dashboard Icons, Simple Icons, or site favicons and
+          cached locally on <code>/data</code> so the browser never waits on third-party CDNs.
+        </p>
+
+        <h2>Kubernetes Discovery</h2>
+        <p>
+          By default, Veranda watches Gateway API <code>HTTPRoute</code>, legacy <code>Ingress</code>,
+          <code>Service</code>, and <code>VerandaEntry</code> resources across all namespaces. Split-horizon routes
+          (for example internal and external routes pointing at the same hostname) are deduplicated automatically.
+        </p>
+        <pre><code>discovery:
+  kubernetes:
+    enabled: true
+    defaultKinds: ["httproute", "ingress"]
+    # Auto-generate owned VerandaEntry CRs for discovered routes
+    syncCrd: false</code></pre>
+
+        <h2>Annotations &amp; Docker Labels</h2>
+        <p>
+          Use <code>getveranda.dev/&lt;key&gt;</code> on Kubernetes resources, or
+          <code>getveranda.dev.&lt;key&gt;</code> on Docker containers (with <code>getveranda.dev.enable=true</code>).
+        </p>
+        <table class="docs-table">
+          <thead>
+            <tr>
+              <th>Key</th>
+              <th>Example</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>enabled</code> / <code>enable</code></td>
+              <td><code>"true"</code> / <code>"false"</code></td>
+              <td>Auto on K8s <code>HTTPRoute</code> and <code>Ingress</code>, opt-in on <code>Service</code> and Docker</td>
+            </tr>
+            <tr>
+              <td><code>hidden</code></td>
+              <td><code>"true"</code></td>
+              <td>Exclude resource from Veranda completely</td>
+            </tr>
+            <tr>
+              <td><code>name</code></td>
+              <td><code>"Karakeep"</code></td>
+              <td>Display name (defaults to title-cased resource name)</td>
+            </tr>
+            <tr>
+              <td><code>category</code></td>
+              <td><code>"Reading"</code></td>
+              <td>All-Apps drawer group (defaults to title-cased namespace or Compose project)</td>
+            </tr>
+            <tr>
+              <td><code>url</code></td>
+              <td><code>"https://keep.example.com"</code></td>
+              <td>Override URL derived from route or ingress host</td>
+            </tr>
+            <tr>
+              <td><code>search-url</code></td>
+              <td><code>"https://keep.example.com/search?q={query}"</code></td>
+              <td>Opt into inline bang search (empty means open-only app)</td>
+            </tr>
+            <tr>
+              <td><code>icon</code></td>
+              <td><code>"karakeep"</code> or <code>"si:apple"</code></td>
+              <td>Dashboard Icons slug, <code>si:</code> Simple Icons slug, or image URL</td>
+            </tr>
+            <tr>
+              <td><code>bang</code></td>
+              <td><code>"k"</code></td>
+              <td>Short command-bar trigger (auto-generated when omitted)</td>
+            </tr>
+            <tr>
+              <td><code>dock</code></td>
+              <td><code>"include"</code> / <code>"exclude"</code> / <code>"auto"</code></td>
+              <td>Control dock placement</td>
+            </tr>
+            <tr>
+              <td><code>search</code></td>
+              <td><code>"include"</code> / <code>"exclude"</code></td>
+              <td>Control command-bar visibility</td>
+            </tr>
+            <tr>
+              <td><code>weight</code></td>
+              <td><code>"10"</code></td>
+              <td>Sort priority in dock and results (default <code>100</code>, lower first)</td>
+            </tr>
+            <tr>
+              <td><code>profiles</code></td>
+              <td><code>"chill,work"</code></td>
+              <td>Restrict app to specific profiles</td>
+            </tr>
+            <tr>
+              <td><code>profile.&lt;id&gt;.&lt;field&gt;</code></td>
+              <td><code>profile.work.dock: "exclude"</code></td>
+              <td>Per-profile override for <code>dock</code>, <code>search</code>, <code>weight</code>, or <code>hidden</code></td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h2>VerandaEntry CRD &amp; Secret-Backed Fields</h2>
+        <p>
+          Add external sites (routers, NAS boxes, SaaS tools) directly in GitOps using <code>VerandaEntry</code>. To
+          avoid committing private hostnames or labels into a public repository, reference a Kubernetes Secret via
+          <code>spec.secretRef</code> or per-field <code>*From.secretKeyRef</code> (requires
+          <code>rbac.readSecrets=true</code> in the Helm chart).
+        </p>
+        <pre><code>apiVersion: getveranda.dev/v1alpha1
+kind: VerandaEntry
+metadata:
+  name: router
+  namespace: network
+spec:
+  category: Network
+  icon: unifi
+  dock: include
+  weight: 10
+  profiles: ["chill", "work"]
+  profileRules:
+    work:
+      dock: exclude
+  # Bulk secret keys: name, url, description, icon, bang, searchUrl
+  secretRef:
+    name: router-veranda-secret</code></pre>
+
+        <h2>Open-Only vs Searchable Apps</h2>
+        <p>
+          Most homelab services are open-only: typing <code>!ha</code> or <code>!p</code> opens Home Assistant or Plex
+          directly. When an app supports URL-based search, set <code>searchUrl</code> (containing <code>{query}</code>)
+          so typing its bang snaps into an inline <code>Search &lt;App&gt;</code> chip in the command bar and forwards
+          the query through <code>/go</code>.
+        </p>
+
+        <h2>Static Entries (Docker &amp; Bare Metal)</h2>
+        <p>
+          Users without Kubernetes can declare external sites under <code>discovery.static</code> in
+          <code>veranda.yaml</code> using <code>${ENV_VAR}</code> placeholders for private URLs:
+        </p>
+        <pre><code>discovery:
+  static:
+    - id: router
+      name: Router
+      url: "${ROUTER_URL}"
+      category: Network
+      icon: unifi
+      dock: include
+      weight: 10</code></pre>
+      </main>
+    </div>
+
+    <footer class="footer">
+      <div class="footer-inner">
+        <span>Veranda · getveranda.dev</span>
+        <div class="footer-links">
+          <a href="../">Home</a>
+          <a href="https://github.com/janpuc/veranda/tree/main/docs/decisions">Architecture ADRs</a>
+          <a href="https://github.com/janpuc/veranda">GitHub</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

@@ -8,21 +8,12 @@ export interface StateFetchResult {
 }
 
 export function resolveApiUrl(path: string): string {
-  if (
-    path.startsWith("http://") ||
-    path.startsWith("https://") ||
-    path.startsWith("blob:") ||
-    path.startsWith("./") ||
-    path.startsWith("chrome-extension://") ||
-    path.startsWith("moz-extension://") ||
-    path.startsWith("data:")
-  ) {
+  if (/^(https?:\/\/|blob:|\.\/|chrome-extension:\/\/|moz-extension:\/\/|data:)/.test(path)) {
     return path;
   }
   if (isExtensionContext()) {
     const ext = loadExtensionConfig();
-    if (!ext.serverUrl) return "";
-    return ext.serverUrl + path;
+    return ext.serverUrl ? ext.serverUrl + path : "";
   }
   return path;
 }
@@ -31,86 +22,100 @@ function authHeaders(extra: Record<string, string> = {}): Record<string, string>
   const headers: Record<string, string> = { ...extra };
   if (isExtensionContext()) {
     const ext = loadExtensionConfig();
-    if (ext.token) {
-      headers["Authorization"] = `Bearer ${ext.token}`;
-    }
+    if (ext.token) headers["Authorization"] = `Bearer ${ext.token}`;
   }
   return headers;
 }
 
-export async function fetchState(): Promise<StateFetchResult> {
-  const url = resolveApiUrl("/api/state.json");
-  if (!url) {
-    return { status: "unconfigured" };
-  }
-  const headers = authHeaders();
-  const etag = getCachedETag();
-  if (etag) {
-    headers["If-None-Match"] = etag;
-  }
-
-  try {
-    const res = await fetch(url, {
-      method: "GET",
-      headers,
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-    });
-    if (res.status === 304) {
-      return { status: "not_modified" };
-    }
-    if (res.status === 401) {
-      let loginUrl = "/auth/login";
-      try {
-        const errBody = (await res.json()) as { loginUrl?: string };
-        if (errBody.loginUrl) loginUrl = errBody.loginUrl;
-      } catch {}
-      return { status: "unauthorized", loginUrl };
-    }
-    if (!res.ok) {
-      return { status: "offline" };
-    }
-    const newETag = res.headers.get("ETag");
-    if (newETag) setCachedETag(newETag);
-    const data = (await res.json()) as VerandaState;
-    return { status: "ok", state: data };
-  } catch {
-    return { status: "offline" };
-  }
+function fetchCredentials(): RequestCredentials {
+  return isExtensionContext() ? "omit" : "same-origin";
 }
 
-export async function pushPrefs(prefs: Prefs): Promise<Prefs | null> {
-  const url = resolveApiUrl("/api/prefs");
+interface ApiRequestOpts {
+  method?: string;
+  body?: unknown;
+  headers?: Record<string, string>;
+  keepalive?: boolean;
+  signal?: AbortSignal;
+}
+
+async function apiFetch(path: string, opts: ApiRequestOpts = {}): Promise<Response | null> {
+  const url = resolveApiUrl(path);
   if (!url) return null;
+  const extra: Record<string, string> = { ...(opts.headers || {}) };
+  let body: string | undefined;
+  if (opts.body !== undefined) {
+    extra["Content-Type"] = "application/json";
+    body = JSON.stringify(opts.body);
+  }
   try {
-    const res = await fetch(url, {
-      method: "PUT",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-      body: JSON.stringify(prefs),
+    return await fetch(url, {
+      method: opts.method || "GET",
+      headers: authHeaders(extra),
+      credentials: fetchCredentials(),
+      body,
+      keepalive: opts.keepalive,
+      signal: opts.signal,
     });
-    if (!res.ok) return null;
-    return (await res.json()) as Prefs;
   } catch {
     return null;
   }
 }
 
+async function apiJSON<T>(path: string, opts: ApiRequestOpts = {}): Promise<T | null> {
+  const res = await apiFetch(path, opts);
+  if (!res || !res.ok) return null;
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+async function apiOk(path: string, opts: ApiRequestOpts = {}): Promise<boolean> {
+  const res = await apiFetch(path, opts);
+  return Boolean(res && res.ok);
+}
+
+export async function fetchState(): Promise<StateFetchResult> {
+  if (!resolveApiUrl("/api/state.json")) {
+    return { status: "unconfigured" };
+  }
+  const etag = getCachedETag();
+  const res = await apiFetch("/api/state.json", {
+    headers: etag ? { "If-None-Match": etag } : undefined,
+  });
+  if (!res) return { status: "offline" };
+  if (res.status === 304) return { status: "not_modified" };
+  if (res.status === 401) {
+    let loginUrl = "/auth/login";
+    try {
+      const errBody = (await res.json()) as { loginUrl?: string };
+      if (errBody.loginUrl) loginUrl = errBody.loginUrl;
+    } catch {}
+    return { status: "unauthorized", loginUrl };
+  }
+  if (!res.ok) return { status: "offline" };
+  const newETag = res.headers.get("ETag");
+  if (newETag) setCachedETag(newETag);
+  try {
+    return { status: "ok", state: (await res.json()) as VerandaState };
+  } catch {
+    return { status: "offline" };
+  }
+}
+
+export const pushPrefs = (prefs: Prefs): Promise<Prefs | null> =>
+  apiJSON<Prefs>("/api/prefs", { method: "PUT", body: prefs });
+
 export function recordVisitRemote(entry: HistoryEntry): void {
   const url = resolveApiUrl("/api/history");
   if (!url) return;
-  const payload = JSON.stringify(entry);
   try {
     if (!isExtensionContext() && typeof navigator !== "undefined" && navigator.sendBeacon) {
-      const blob = new Blob([payload], { type: "application/json" });
-      if (navigator.sendBeacon(url, blob)) return;
+      if (navigator.sendBeacon(url, new Blob([JSON.stringify(entry)], { type: "application/json" }))) return;
     }
-    void fetch(url, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-      body: payload,
-      keepalive: true,
-    }).catch(() => {});
+    void apiFetch("/api/history", { method: "POST", body: entry, keepalive: true });
   } catch {}
 }
 
@@ -126,7 +131,7 @@ export async function streamAIAsk(
   const res = await fetch(url, {
     method: "POST",
     headers: authHeaders({ "Content-Type": "application/json" }),
-    credentials: isExtensionContext() ? "omit" : "same-origin",
+    credentials: fetchCredentials(),
     body: JSON.stringify({ query }),
     signal,
   });
@@ -160,159 +165,42 @@ export async function streamAIAsk(
 }
 
 export async function listNotes(): Promise<NoteItem[]> {
-  const url = resolveApiUrl("/api/notes");
-  if (!url) return [];
-  try {
-    const res = await fetch(url, {
-      method: "GET",
-      headers: authHeaders(),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-    });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { notes?: NoteItem[] };
-    return data.notes || [];
-  } catch {
-    return [];
-  }
+  const data = await apiJSON<{ notes?: NoteItem[] }>("/api/notes");
+  return data?.notes || [];
 }
 
-export async function createNote(text: string): Promise<boolean> {
-  const url = resolveApiUrl("/api/notes");
-  if (!url) return false;
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-      body: JSON.stringify({ text }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
+export const createNote = (text: string): Promise<boolean> =>
+  apiOk("/api/notes", { method: "POST", body: { text } });
 
-export async function saveBookmarkUrl(targetUrl: string): Promise<boolean> {
-  const url = resolveApiUrl("/api/actions/bookmarks/save");
-  if (!url) return false;
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-      body: JSON.stringify({ url: targetUrl }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
+export const saveBookmarkUrl = (targetUrl: string): Promise<boolean> =>
+  apiOk("/api/actions/bookmarks/save", { method: "POST", body: { url: targetUrl } });
 
 export async function searchBookmarks(query: string): Promise<BookmarkItem[]> {
-  const url = resolveApiUrl(`/api/actions/bookmarks/search?q=${encodeURIComponent(query)}`);
-  if (!url) return [];
-  try {
-    const res = await fetch(url, {
-      method: "GET",
-      headers: authHeaders(),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-    });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { bookmarks?: BookmarkItem[] };
-    return data.bookmarks || [];
-  } catch {
-    return [];
-  }
+  const data = await apiJSON<{ bookmarks?: BookmarkItem[] }>(`/api/actions/bookmarks/search?q=${encodeURIComponent(query)}`);
+  return data?.bookmarks || [];
 }
 
-export async function triggerScene(entityId: string): Promise<boolean> {
-  const url = resolveApiUrl("/api/actions/scene");
-  if (!url) return false;
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-      body: JSON.stringify({ entityId }),
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
+export const triggerScene = (entityId: string): Promise<boolean> =>
+  apiOk("/api/actions/scene", { method: "POST", body: { entityId } });
 
 export async function executeCustomCommand(id: string, query: string): Promise<{ ok: boolean; toast?: string }> {
-  const url = resolveApiUrl("/api/actions/command");
-  if (!url) return { ok: false };
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-      body: JSON.stringify({ id, query }),
-    });
-    if (!res.ok) return { ok: false };
-    const data = (await res.json()) as { toast?: string };
-    return { ok: true, toast: data.toast };
-  } catch {
-    return { ok: false };
-  }
+  const data = await apiJSON<{ toast?: string }>("/api/actions/command", { method: "POST", body: { id, query } });
+  return data ? { ok: true, toast: data.toast } : { ok: false };
 }
 
 export async function listTokens(): Promise<APITokenItem[]> {
-  const url = resolveApiUrl("/api/tokens");
-  if (!url) return [];
-  try {
-    const res = await fetch(url, {
-      headers: authHeaders(),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-    });
-    if (!res.ok) return [];
-    const data = (await res.json()) as { tokens?: APITokenItem[] };
-    return data.tokens || [];
-  } catch {
-    return [];
-  }
+  const data = await apiJSON<{ tokens?: APITokenItem[] }>("/api/tokens");
+  return data?.tokens || [];
 }
 
-export async function createToken(name: string): Promise<{ token: APITokenItem; plaintext: string } | null> {
-  const url = resolveApiUrl("/api/tokens");
-  if (!url) return null;
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: authHeaders({ "Content-Type": "application/json" }),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-      body: JSON.stringify({ name }),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as { token: APITokenItem; plaintext: string };
-  } catch {
-    return null;
-  }
-}
+export const createToken = (name: string): Promise<{ token: APITokenItem; plaintext: string } | null> =>
+  apiJSON<{ token: APITokenItem; plaintext: string }>("/api/tokens", { method: "POST", body: { name } });
 
-export async function deleteToken(id: string): Promise<boolean> {
-  const url = resolveApiUrl(`/api/tokens/${encodeURIComponent(id)}`);
-  if (!url) return false;
-  try {
-    const res = await fetch(url, {
-      method: "DELETE",
-      headers: authHeaders(),
-      credentials: isExtensionContext() ? "omit" : "same-origin",
-    });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
+export const deleteToken = (id: string): Promise<boolean> =>
+  apiOk(`/api/tokens/${encodeURIComponent(id)}`, { method: "DELETE" });
 
 export async function logout(): Promise<void> {
-  const url = resolveApiUrl("/auth/logout");
-  if (!url) return;
-  try {
-    await fetch(url, { method: "POST", credentials: "same-origin" });
-  } catch {}
+  await apiFetch("/auth/logout", { method: "POST" });
 }
 
 const protectedImgCache = new Map<string, string>();
@@ -326,11 +214,8 @@ export async function resolveProtectedImageUrl(rawUrl: string): Promise<string> 
     const res = await fetch(full, { headers: authHeaders(), credentials: "omit" });
     if (!res.ok) return "";
     const isFallback = res.headers.get("X-Veranda-Icon-Fallback") === "1";
-    const blob = await res.blob();
-    const objUrl = URL.createObjectURL(blob);
-    if (!isFallback) {
-      protectedImgCache.set(full, objUrl);
-    }
+    const objUrl = URL.createObjectURL(await res.blob());
+    if (!isFallback) protectedImgCache.set(full, objUrl);
     return objUrl;
   } catch {
     return "";

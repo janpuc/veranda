@@ -288,7 +288,7 @@ func (s *Server) resolvedApps(prefs model.Prefs) []model.App {
 func (s *Server) handleSavePrefs(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
 	var incoming model.Prefs
-	if err := json.NewDecoder(io.LimitReader(r.Body, 256*1024)).Decode(&incoming); err != nil {
+	if err := decodeJSON(r, 256*1024, &incoming); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json payload")
 		return
 	}
@@ -303,7 +303,7 @@ func (s *Server) handleSavePrefs(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleRecordVisit(w http.ResponseWriter, r *http.Request) {
 	user := auth.UserFromContext(r.Context())
 	var entry model.HistoryEntry
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&entry); err != nil || strings.TrimSpace(entry.URL) == "" {
+	if err := decodeJSON(r, 16*1024, &entry); err != nil || strings.TrimSpace(entry.URL) == "" {
 		writeError(w, http.StatusBadRequest, "invalid visit payload")
 		return
 	}
@@ -329,7 +329,7 @@ func (s *Server) handleCreateToken(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Name string `json:"name"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil {
+	if err := decodeJSON(r, 8*1024, &req); err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
@@ -372,7 +372,7 @@ func (s *Server) handleAIAsk(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Query string `json:"query"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Query) == "" {
+	if err := decodeJSON(r, 16*1024, &req); err != nil || strings.TrimSpace(req.Query) == "" {
 		writeError(w, http.StatusBadRequest, "missing query")
 		return
 	}
@@ -387,7 +387,7 @@ func (s *Server) handleBookmarkSave(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		URL string `json:"url"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 8*1024)).Decode(&req); err != nil || strings.TrimSpace(req.URL) == "" {
+	if err := decodeJSON(r, 8*1024, &req); err != nil || strings.TrimSpace(req.URL) == "" {
 		writeError(w, http.StatusBadRequest, "missing url")
 		return
 	}
@@ -433,7 +433,7 @@ func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Text string `json:"text"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Text) == "" {
+	if err := decodeJSON(r, 32*1024, &req); err != nil || strings.TrimSpace(req.Text) == "" {
 		writeError(w, http.StatusBadRequest, "missing text")
 		return
 	}
@@ -448,7 +448,7 @@ func (s *Server) handleTriggerScene(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		EntityID string `json:"entityId"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 4*1024)).Decode(&req); err != nil || strings.TrimSpace(req.EntityID) == "" {
+	if err := decodeJSON(r, 4*1024, &req); err != nil || strings.TrimSpace(req.EntityID) == "" {
 		writeError(w, http.StatusBadRequest, "missing entityId")
 		return
 	}
@@ -464,7 +464,7 @@ func (s *Server) handleCustomCommand(w http.ResponseWriter, r *http.Request) {
 		ID    string `json:"id"`
 		Query string `json:"query"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 16*1024)).Decode(&req); err != nil || strings.TrimSpace(req.ID) == "" {
+	if err := decodeJSON(r, 16*1024, &req); err != nil || strings.TrimSpace(req.ID) == "" {
 		writeError(w, http.StatusBadRequest, "missing command id")
 		return
 	}
@@ -622,8 +622,8 @@ func bundledWallpapers() []model.Wallpaper {
 			FocalMobile:  "50% 50%",
 			Tone:         "dark",
 			ThemeColor:   "#101a28",
-			AnchorY:      0.48,
-			ClockHeight:  0.26,
+			AnchorY:      0.425,
+			ClockHeight:  0.21,
 		},
 		{
 			ID:           "misty-pines",
@@ -635,8 +635,8 @@ func bundledWallpapers() []model.Wallpaper {
 			FocalMobile:  "50% 50%",
 			Tone:         "light",
 			ThemeColor:   "#c7d2cf",
-			AnchorY:      0.44,
-			ClockHeight:  0.26,
+			AnchorY:      0.425,
+			ClockHeight:  0.21,
 		},
 		{
 			ID:           "morning-ridge",
@@ -648,8 +648,8 @@ func bundledWallpapers() []model.Wallpaper {
 			FocalMobile:  "50% 50%",
 			Tone:         "light",
 			ThemeColor:   "#d4dde4",
-			AnchorY:      0.48,
-			ClockHeight:  0.26,
+			AnchorY:      0.440,
+			ClockHeight:  0.21,
 		},
 		{
 			ID:           "coastal-twilight",
@@ -661,8 +661,8 @@ func bundledWallpapers() []model.Wallpaper {
 			FocalMobile:  "50% 50%",
 			Tone:         "dark",
 			ThemeColor:   "#1c1a28",
-			AnchorY:      0.47,
-			ClockHeight:  0.26,
+			AnchorY:      0.385,
+			ClockHeight:  0.21,
 		},
 		{
 			ID:           "golden-mesa",
@@ -674,10 +674,14 @@ func bundledWallpapers() []model.Wallpaper {
 			FocalMobile:  "50% 50%",
 			Tone:         "dark",
 			ThemeColor:   "#24191e",
-			AnchorY:      0.45,
-			ClockHeight:  0.26,
+			AnchorY:      0.425,
+			ClockHeight:  0.21,
 		},
 	}
+}
+
+func decodeJSON(r *http.Request, limit int64, dst any) error {
+	return json.NewDecoder(io.LimitReader(r.Body, limit)).Decode(dst)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

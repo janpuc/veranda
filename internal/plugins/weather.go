@@ -2,10 +2,8 @@ package plugins
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"math"
-	"net/http"
 	"net/url"
 	"strings"
 	"time"
@@ -50,19 +48,6 @@ func (m *Manager) fetchOpenMeteo(ctx context.Context, lat, lon, location string)
 		url.QueryEscape(lat),
 		url.QueryEscape(lon),
 	)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("open-meteo status %d", resp.StatusCode)
-	}
-
 	var payload struct {
 		Current struct {
 			Time     string  `json:"time"`
@@ -89,7 +74,7 @@ func (m *Manager) fetchOpenMeteo(ctx context.Context, lat, lon, location string)
 			Sunset     []string  `json:"sunset"`
 		} `json:"daily"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := m.getJSON(ctx, endpoint, nil, &payload); err != nil {
 		return nil, err
 	}
 
@@ -202,19 +187,6 @@ func (m *Manager) fetchOpenMeteo(ctx context.Context, lat, lon, location string)
 
 func (m *Manager) fetchHAWeather(ctx context.Context, baseURL, token, entity, location string) (*model.Weather, error) {
 	endpoint := fmt.Sprintf("%s/api/states/%s", strings.TrimRight(baseURL, "/"), url.PathEscape(entity))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ha weather status %d", resp.StatusCode)
-	}
 	var st struct {
 		State      string `json:"state"`
 		Attributes struct {
@@ -224,19 +196,15 @@ func (m *Manager) fetchHAWeather(ctx context.Context, baseURL, token, entity, lo
 			Friendly    string  `json:"friendly_name"`
 		} `json:"attributes"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+	if err := m.getJSON(ctx, endpoint, bearerHeader(token), &st); err != nil {
 		return nil, err
-	}
-	loc := location
-	if loc == "" {
-		loc = st.Attributes.Friendly
 	}
 	return &model.Weather{
 		TempC:      int(math.Round(st.Attributes.Temperature)),
 		FeelsLikeC: int(math.Round(st.Attributes.Temperature)),
 		Condition:  humanizeCondition(st.State),
 		Icon:       normalizeWeatherIcon(st.State),
-		Location:   loc,
+		Location:   firstNonEmpty(location, st.Attributes.Friendly),
 		Humidity:   st.Attributes.Humidity,
 		WindKmh:    int(math.Round(st.Attributes.WindSpeed)),
 		UpdatedAt:  time.Now().UTC().Format(time.RFC3339),

@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Configuration - Veranda Docs</title>
+    <meta name="description" content="Configure veranda.yaml, profiles, time schedules, dock layout, and authentication." />
+    <link rel="icon" type="image/svg+xml" href="../assets/veranda.svg" />
+    <link rel="stylesheet" href="../assets/site.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <div class="nav-inner">
+        <a class="brand" href="../">
+          <img src="../assets/veranda.svg" alt="" />
+          <span>Veranda</span>
+        </a>
+        <nav class="nav-links">
+          <a class="active" href="./">Docs</a>
+          <a href="https://github.com/janpuc/veranda/releases">Releases</a>
+          <a href="https://github.com/janpuc/veranda">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <div class="docs-layout">
+      <aside class="docs-sidebar" aria-label="Documentation">
+        <span class="docs-sidebar-label">Guide</span>
+        <a href="./">Getting Started</a>
+        <a class="active" href="./configuration.html">Configuration</a>
+        <a href="./discovery.html">Discovery &amp; CRD</a>
+        <a href="./plugins.html">Plugins</a>
+        <a href="./extension.html">Extension &amp; /go</a>
+      </aside>
+
+      <main class="docs-content">
+        <h1>Configuration</h1>
+        <p>
+          Veranda reads a single YAML file pointed to by <code>VERANDA_CONFIG</code> (default
+          <code>/config/veranda.yaml</code>). Any <code>${ENV_VAR}</code> token in the YAML is expanded from the
+          process environment at startup, so secrets stay in Kubernetes Secrets or <code>.env</code> files.
+        </p>
+
+        <h2>Server &amp; Dock</h2>
+        <pre><code>server:
+  listenAddr: ":8080"
+  publicUrl: "https://veranda.example.com"
+  dataDir: "/data"
+  annotationPrefix: "getveranda.dev"
+  searchUrl: "https://www.google.com/search?q={query}"
+  # suggestUrl is auto-derived when searchUrl points at a SearXNG /search endpoint
+  nightStartHour: 22
+  nightEndHour: 6
+
+dock:
+  maxPinned: 8
+  recentCount: 3</code></pre>
+        <p>
+          The dock shows up to <code>maxPinned</code> apps ordered by <code>weight</code>, followed by a vertical
+          divider and up to <code>recentCount</code> recently opened apps that are not already pinned. Icons render
+          cleanly without bottom text clutter, revealing a floating tooltip on hover (or optional bottom labels in
+          Settings).
+        </p>
+
+        <h2>Flexible Profiles &amp; Schedules</h2>
+        <p>
+          Define 1, 2, or 10+ profiles. The UI adapts automatically:
+        </p>
+        <ul>
+          <li><strong>1 profile:</strong> Zero switcher chrome in the interface.</li>
+          <li><strong>2 to 3 profiles:</strong> Compact frosted segmented pill.</li>
+          <li><strong>4+ profiles:</strong> Frosted dropdown selector.</li>
+        </ul>
+        <p>
+          Optional <code>schedule</code> blocks let Veranda pick the active profile by weekday and local time. You can
+          also pin a browser-local default profile in the extension settings (for example always opening Work on a
+          work laptop).
+        </p>
+        <pre><code>profiles:
+  - id: chill
+    name: Chill
+  - id: work
+    name: Work
+    schedule:
+      days: ["mon", "tue", "wed", "thu", "fri"]
+      start: "08:30"
+      end: "17:30"
+  - id: media
+    name: Media</code></pre>
+
+        <h2>Authentication Modes</h2>
+        <p>
+          Veranda supports three auth modes under <code>auth.mode</code>. Per-user settings, wallpaper choices, custom
+          bangs, and personal API tokens are stored in SQLite (<code>/data/veranda.db</code>, WAL mode).
+        </p>
+        <table class="docs-table">
+          <thead>
+            <tr>
+              <th>Mode</th>
+              <th>Use Case</th>
+              <th>Required Fields</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>none</code></td>
+              <td>Single-user LAN or Tailscale setup</td>
+              <td>None</td>
+            </tr>
+            <tr>
+              <td><code>forward_auth</code></td>
+              <td>Authelia, Authentik, Envoy, or Traefik forward auth</td>
+              <td><code>forwardAuth.userHeader</code> (defaults to <code>Remote-User</code>)</td>
+            </tr>
+            <tr>
+              <td><code>oidc</code></td>
+              <td>Built-in OIDC Authorization Code + PKCE (Pocket ID, Authentik, Keycloak)</td>
+              <td><code>sessionSecret</code>, <code>oidc.issuer</code>, <code>oidc.clientId</code>, <code>oidc.clientSecret</code></td>
+            </tr>
+          </tbody>
+        </table>
+        <pre><code>auth:
+  mode: oidc
+  sessionSecret: "${VERANDA_SESSION_SECRET}"
+  oidc:
+    issuer: "https://id.example.com"
+    clientId: "${OIDC_CLIENT_ID}"
+    clientSecret: "${OIDC_CLIENT_SECRET}"
+    allowedGroups: ["homelab"]</code></pre>
+
+        <h2>Global Custom Bangs</h2>
+        <p>
+          Built-in bangs include <code>!g</code>, <code>!b</code>, <code>!gmap</code>, <code>!y</code>,
+          <code>!yt</code>, <code>!gh</code>, <code>!w</code>, and <code>!r</code>. Add shared global bangs in
+          <code>veranda.yaml</code> (users can also define personal bangs in Settings):
+        </p>
+        <pre><code>bangs:
+  - trigger: docs
+    name: Go Docs
+    urlTemplate: "https://pkg.go.dev/search?q={query}"
+  - trigger: k8s
+    name: Kubernetes Docs
+    urlTemplate: "https://kubernetes.io/search/?q={query}"</code></pre>
+      </main>
+    </div>
+
+    <footer class="footer">
+      <div class="footer-inner">
+        <span>Veranda · getveranda.dev</span>
+        <div class="footer-links">
+          <a href="../">Home</a>
+          <a href="https://github.com/janpuc/veranda/tree/main/docs/decisions">Architecture ADRs</a>
+          <a href="https://github.com/janpuc/veranda">GitHub</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

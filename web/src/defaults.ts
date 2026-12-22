@@ -16,8 +16,8 @@ export const BUNDLED_WALLPAPERS: WallpaperItem[] = [
     focalMobile: "50% 50%",
     tone: "dark",
     themeColor: "#101a28",
-    anchorY: 0.48,
-    clockHeight: 0.26,
+    anchorY: 0.425,
+    clockHeight: 0.21,
   },
   {
     id: "misty-pines",
@@ -29,8 +29,8 @@ export const BUNDLED_WALLPAPERS: WallpaperItem[] = [
     focalMobile: "50% 50%",
     tone: "light",
     themeColor: "#c7d2cf",
-    anchorY: 0.44,
-    clockHeight: 0.26,
+    anchorY: 0.425,
+    clockHeight: 0.21,
   },
   {
     id: "morning-ridge",
@@ -42,8 +42,8 @@ export const BUNDLED_WALLPAPERS: WallpaperItem[] = [
     focalMobile: "50% 50%",
     tone: "light",
     themeColor: "#d4dde4",
-    anchorY: 0.48,
-    clockHeight: 0.26,
+    anchorY: 0.440,
+    clockHeight: 0.21,
   },
   {
     id: "coastal-twilight",
@@ -55,8 +55,8 @@ export const BUNDLED_WALLPAPERS: WallpaperItem[] = [
     focalMobile: "50% 50%",
     tone: "dark",
     themeColor: "#1c1a28",
-    anchorY: 0.47,
-    clockHeight: 0.26,
+    anchorY: 0.385,
+    clockHeight: 0.21,
   },
   {
     id: "golden-mesa",
@@ -68,8 +68,8 @@ export const BUNDLED_WALLPAPERS: WallpaperItem[] = [
     focalMobile: "50% 50%",
     tone: "dark",
     themeColor: "#24191e",
-    anchorY: 0.45,
-    clockHeight: 0.26,
+    anchorY: 0.425,
+    clockHeight: 0.21,
   },
 ];
 
@@ -110,6 +110,7 @@ export function defaultPrefs(): Prefs {
     clockFade: true,
     dockMaxPinned: 0,
     dockRecentCount: -1,
+    dockShowLabels: false,
     appOverrides: {},
     customBangs: [],
     updatedAt: "1970-01-01T00:00:00Z",

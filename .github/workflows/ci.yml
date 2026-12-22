@@ -47,6 +47,7 @@ jobs:
           mkdir -p dist-ext
           (cd extension/chromium && zip -rq ../../dist-ext/veranda-extension-chromium.zip .)
           (cd extension/firefox && zip -rq ../../dist-ext/veranda-extension-firefox.zip .)
+          (cd extension/safari && zip -rq ../../dist-ext/veranda-extension-safari-webext.zip .)
 
       - uses: actions/upload-artifact@v5
         with:
@@ -92,8 +93,58 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+  helm:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: azure/setup-helm@v4
+
+      - name: Lint and template Helm chart
+        run: |
+          helm lint charts/veranda
+          helm template veranda charts/veranda --set route.enabled=true --set route.hostnames[0]=veranda.example.com --set serviceMonitor.enabled=true >/dev/null
+
+      - name: Package and push OCI Helm chart
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          HELM_EXPERIMENTAL_OCI: "1"
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm package charts/veranda --version "${VERSION}" --app-version "${VERSION}" --destination dist-chart
+          helm push "dist-chart/veranda-${VERSION}.tgz" oci://ghcr.io/janpuc/charts
+
+  safari-macos:
+    needs: test
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: veranda-extensions
+          path: dist-ext
+
+      - name: Build Safari macOS extension app
+        run: |
+          mkdir -p extension/safari
+          unzip -q dist-ext/veranda-extension-safari-webext.zip -d extension/safari
+          chmod +x extension/build-safari-app.sh
+          ./extension/build-safari-app.sh --macos-only --build-macos
+          mkdir -p dist-safari
+          (cd extension/safari-xcode/build/Build/Products/Release && zip -rq ../../../../../../dist-safari/veranda-safari-macos.zip Veranda.app)
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: veranda-safari-macos
+          path: dist-safari/*.zip
+          retention-days: 7
+
   release:
-    needs: [test, docker]
+    needs: [test, docker, helm, safari-macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -102,6 +153,11 @@ jobs:
       - uses: actions/download-artifact@v5
         with:
           name: veranda-extensions
+          path: dist-ext
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: veranda-safari-macos
           path: dist-ext
 
       - name: Create GitHub Release

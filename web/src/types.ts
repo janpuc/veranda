@@ -179,6 +179,7 @@ export interface Prefs {
   clockFade: boolean;
   dockMaxPinned: number;
   dockRecentCount: number;
+  dockShowLabels: boolean;
   appOverrides: Record<string, AppOverride>;
   customBangs: CustomBang[];
   updatedAt: string;
@@ -231,11 +232,14 @@ export interface APITokenItem {
   lastUsedAt?: string;
 }
 
+export type SafariInterceptEngine = "off" | "ecosia" | "duckduckgo" | "bing" | "yahoo" | "google";
+
 export interface ExtensionSyncConfig {
   serverUrl: string;
   token: string;
   browserHistoryEnabled?: boolean;
   defaultProfile?: string; // "" or "auto" = schedule/synced, otherwise profile ID
+  safariInterceptEngine?: SafariInterceptEngine;
 }
 
 export interface BookmarkItem {

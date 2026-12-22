@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Plugins - Veranda Docs</title>
+    <meta name="description" content="Strictly opt-in plugins for weather, health status, media, wallpapers, notes, bookmarks, Home Assistant, AI, and custom webhooks." />
+    <link rel="icon" type="image/svg+xml" href="../assets/veranda.svg" />
+    <link rel="stylesheet" href="../assets/site.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <div class="nav-inner">
+        <a class="brand" href="../">
+          <img src="../assets/veranda.svg" alt="" />
+          <span>Veranda</span>
+        </a>
+        <nav class="nav-links">
+          <a class="active" href="./">Docs</a>
+          <a href="https://github.com/janpuc/veranda/releases">Releases</a>
+          <a href="https://github.com/janpuc/veranda">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <div class="docs-layout">
+      <aside class="docs-sidebar" aria-label="Documentation">
+        <span class="docs-sidebar-label">Guide</span>
+        <a href="./">Getting Started</a>
+        <a href="./configuration.html">Configuration</a>
+        <a href="./discovery.html">Discovery &amp; CRD</a>
+        <a class="active" href="./plugins.html">Plugins</a>
+        <a href="./extension.html">Extension &amp; /go</a>
+      </aside>
+
+      <main class="docs-content">
+        <h1>Opt-In Plugins</h1>
+        <p>
+          Every plugin in Veranda is strictly opt-in. A plugin starts background polling and exposes UI elements only
+          when its key is present under <code>plugins:</code> in <code>veranda.yaml</code>. Unused plugins consume zero
+          memory, zero goroutines, and zero UI space.
+        </p>
+
+        <h2>Built-In Plugin Slots</h2>
+        <table class="docs-table">
+          <thead>
+            <tr>
+              <th>Slot</th>
+              <th>Providers</th>
+              <th>Behavior</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>weather</code></td>
+              <td><code>open-meteo</code>, <code>home-assistant</code></td>
+              <td>Temperature pill above the clock and clickable 12-hour and 5-day forecast sheet</td>
+            </tr>
+            <tr>
+              <td><code>status</code></td>
+              <td><code>gatus</code>, <code>uptime-kuma</code></td>
+              <td>Silent when healthy, shows a subtle muted dot only when a service is degraded or down</td>
+            </tr>
+            <tr>
+              <td><code>media</code></td>
+              <td><code>home-assistant</code>, <code>plex</code>, <code>jellyfin</code></td>
+              <td>Dismissible frosted now-playing pill only while playback is active</td>
+            </tr>
+            <tr>
+              <td><code>wallpapers</code></td>
+              <td><code>immich</code>, <code>folder</code></td>
+              <td>Syncs extra wallpapers into Settings and caches the active image locally</td>
+            </tr>
+            <tr>
+              <td><code>bookmarks</code></td>
+              <td><code>karakeep</code>, <code>linkding</code></td>
+              <td>Adds <code>!save &lt;url&gt;</code> quick-save and inline bookmark search</td>
+            </tr>
+            <tr>
+              <td><code>notes</code></td>
+              <td><code>karakeep</code>, <code>memos</code></td>
+              <td>Shows the Notes drawer button and writes notes straight to your note service</td>
+            </tr>
+            <tr>
+              <td><code>actions</code></td>
+              <td><code>home-assistant</code></td>
+              <td>Triggers Home Assistant scenes from the command bar via <code>&gt; &lt;scene&gt;</code></td>
+            </tr>
+            <tr>
+              <td><code>ai</code></td>
+              <td><code>openai</code> (OpenAI-compatible)</td>
+              <td>Secondary <code>? &lt;query&gt;</code> or <code>Cmd+Enter</code> answers grounded with apps and web search</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h2>Example Plugin Configuration</h2>
+        <pre><code>plugins:
+  weather:
+    provider: open-meteo
+    lat: "50.0647"
+    lon: "19.9450"
+    location: "Krakow"
+
+  status:
+    provider: gatus
+    url: "https://status.example.com"
+
+  media:
+    provider: plex
+    url: "https://plex.example.com"
+    token: "${PLEX_TOKEN}"
+
+  wallpapers:
+    provider: immich
+    url: "https://photos.example.com"
+    apiKey: "${IMMICH_API_KEY}"
+    albumId: "${IMMICH_ALBUM_ID}"
+
+  bookmarks:
+    provider: karakeep
+    url: "https://keep.example.com"
+    apiKey: "${KARAKEEP_API_KEY}"
+
+  notes:
+    provider: karakeep
+    url: "https://keep.example.com"
+    apiKey: "${KARAKEEP_API_KEY}"
+
+  actions:
+    provider: home-assistant
+    url: "https://ha.example.com"
+    token: "${HA_TOKEN}"
+
+  ai:
+    provider: openai
+    baseUrl: "http://agentgateway/v1"
+    apiKey: "${LLM_API_KEY}"
+    model: "local/qwen3-1.7b"
+    # Auto-derived when server.searchUrl is SearXNG
+    searchUrl: "http://searxng:8080/search?q={query}&amp;format=json"</code></pre>
+
+        <h2>Declarative Custom Plugins (Zero Go Code)</h2>
+        <p>
+          Add custom command-bar webhooks or conditional ambient status pills directly in <code>veranda.yaml</code>
+          using Go templates.
+        </p>
+        <pre><code>plugins:
+  customCommands:
+    - trigger: "!clip"
+      name: "Clip Note"
+      method: "POST"
+      url: "https://hooks.example.com/clip"
+      headers:
+        Authorization: "Bearer ${CLIP_TOKEN}"
+      body: '{"text":"{{.Query}}"}'
+      toast: "Clipped"
+
+  customAmbient:
+    - name: "Backup Status"
+      interval: "15m"
+      url: "https://backups.example.com/status.json"
+      showWhen: '{{ne .state "ok"}}'
+      template: "Backup {{.state}}"
+      tone: "warn"</code></pre>
+      </main>
+    </div>
+
+    <footer class="footer">
+      <div class="footer-inner">
+        <span>Veranda · getveranda.dev</span>
+        <div class="footer-links">
+          <a href="../">Home</a>
+          <a href="https://github.com/janpuc/veranda/tree/main/docs/decisions">Architecture ADRs</a>
+          <a href="https://github.com/janpuc/veranda">GitHub</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

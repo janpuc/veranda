@@ -7,6 +7,9 @@
 /extension/dist/
 /extension/chromium/
 /extension/firefox/
+/extension/safari/
+/extension/safari-xcode/
+/site/dist/
 /internal/webassets/dist/*
 !/internal/webassets/dist/.gitkeep
 

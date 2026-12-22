@@ -1,0 +1,13 @@
+[
+  {
+    "id": 100,
+    "priority": 1,
+    "action": {
+      "type": "block"
+    },
+    "condition": {
+      "urlFilter": "||getveranda.dev/go/suggest",
+      "resourceTypes": ["xmlhttprequest", "other"]
+    }
+  }
+]

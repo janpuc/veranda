@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -35,21 +34,6 @@ func (m *Manager) refreshImmichWallpapers(ctx context.Context, baseURL, apiKey, 
 		return
 	}
 	endpoint := fmt.Sprintf("%s/api/albums/%s", strings.TrimRight(baseURL, "/"), url.PathEscape(albumID))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return
-	}
-	req.Header.Set("x-api-key", apiKey)
-	resp, err := m.client.Do(req)
-	if err != nil {
-		m.logger.Warn("immich wallpaper refresh failed", "error", err)
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return
-	}
-
 	var album struct {
 		Assets []struct {
 			ID               string `json:"id"`
@@ -57,7 +41,8 @@ func (m *Manager) refreshImmichWallpapers(ctx context.Context, baseURL, apiKey, 
 			OriginalFileName string `json:"originalFileName"`
 		} `json:"assets"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&album); err != nil {
+	if err := m.getJSON(ctx, endpoint, map[string]string{"x-api-key": apiKey}, &album); err != nil {
+		m.logger.Warn("immich wallpaper refresh failed", "error", err)
 		return
 	}
 

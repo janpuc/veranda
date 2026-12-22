@@ -19,6 +19,9 @@
   --glass-border-strong: rgba(255, 255, 255, 0.24);
   --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.16);
   --glass-shadow: 0 18px 46px rgba(3, 7, 14, 0.38);
+  --surface-card: rgba(255, 255, 255, 0.045);
+  --surface-hover: rgba(255, 255, 255, 0.09);
+  --precip-color: #7ab8f5;
 
   --accent: #95bee6;
   --status-degraded: #dfb069;
@@ -51,6 +54,9 @@ html[data-tone="light"] {
   --glass-border-strong: rgba(24, 38, 52, 0.24);
   --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.74);
   --glass-shadow: 0 16px 40px rgba(18, 28, 40, 0.16);
+  --surface-card: rgba(255, 255, 255, 0.54);
+  --surface-hover: rgba(20, 30, 44, 0.08);
+  --precip-color: #2b6cb0;
   --accent: #335c81;
 }
 
@@ -150,7 +156,7 @@ html[data-tone="light"] .scene-vignette {
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
-  line-height: 0.84;
+  line-height: 1;
   font-size: var(--clock-size-px);
   background: linear-gradient(180deg, var(--clock-grad-top) 0%, var(--clock-grad-mid) 62%, var(--clock-grad-bot) 100%);
   -webkit-background-clip: text;
@@ -169,14 +175,14 @@ html[data-clock-style="editorial"] .clock {
   font-family: "Instrument Serif", Georgia, serif;
   font-weight: 400;
   letter-spacing: -0.025em;
-  line-height: 0.82;
+  line-height: 1;
 }
 
 html[data-clock-style="minimal"] .clock {
   font-family: var(--font-ui);
   font-weight: 300;
   letter-spacing: -0.055em;
-  line-height: 0.88;
+  line-height: 1;
 }
 
 .scene-fg {
@@ -335,7 +341,7 @@ html[data-night="true"] .night-veil {
 }
 
 .profile-menu-item:hover {
-  background: rgba(255, 255, 255, 0.09);
+  background: var(--surface-hover);
   color: var(--text-primary);
 }
 
@@ -343,10 +349,6 @@ html[data-night="true"] .night-veil {
   background: rgba(255, 255, 255, 0.14);
   color: var(--text-primary);
   font-weight: 500;
-}
-
-html[data-tone="light"] .profile-menu-item:hover {
-  background: rgba(20, 30, 44, 0.07);
 }
 
 html[data-tone="light"] .profile-menu-item.active {
@@ -472,7 +474,7 @@ html[data-tone="light"] .profile-menu-item.active {
 .command-zone {
   width: 100%;
   max-width: 620px;
-  margin: 0 auto 18px;
+  margin: 0 auto 34px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -727,12 +729,7 @@ html[data-tone="light"] .active-chip {
 
 .suggestion-row:hover,
 .suggestion-row.active {
-  background: rgba(255, 255, 255, 0.09);
-}
-
-html[data-tone="light"] .suggestion-row:hover,
-html[data-tone="light"] .suggestion-row.active {
-  background: rgba(20, 30, 44, 0.07);
+  background: var(--surface-hover);
 }
 
 .suggestion-row.secondary {
@@ -896,23 +893,70 @@ html[data-tone="light"] .suggestion-badge.searchable {
   flex-shrink: 0;
 }
 
-/* --- Uniform Bottom Dock (Pinned + Crisp Vertical Divider + Recent) --- */
+/* --- Uniform macOS-Style Bottom Dock (Icons + Hover Tooltip + Crisp Divider) --- */
 
 .dock-wrap {
+  position: relative;
   display: flex;
   justify-content: center;
   width: 100%;
   flex-shrink: 0;
 }
 
+.dock-tooltip {
+  position: absolute;
+  bottom: calc(100% + 7px);
+  left: 0;
+  transform: translate(-50%, 4px);
+  z-index: 35;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 11px;
+  border-radius: 10px;
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border-strong);
+  box-shadow: var(--glass-inset), 0 10px 28px rgba(2, 6, 14, 0.45);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  color: var(--text-primary);
+  font-size: 0.79rem;
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dock-tooltip.visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.dock-tooltip::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 5px solid transparent;
+  border-top-color: var(--glass-border-strong);
+}
+
+.dock-tooltip-bang {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
 .dock {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 6px;
   max-width: 100%;
-  padding: 8px 10px;
-  border-radius: 23px;
+  padding: 8px 11px;
+  border-radius: 22px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   box-shadow: var(--glass-inset), var(--glass-shadow);
@@ -932,8 +976,8 @@ html[data-tone="light"] .suggestion-badge.searchable {
 
 .dock-sep {
   width: 1px;
-  height: 36px;
-  margin: 0 7px;
+  height: 32px;
+  margin: 0 6px;
   background: var(--glass-border-strong);
   flex-shrink: 0;
 }
@@ -945,14 +989,21 @@ html[data-tone="light"] .suggestion-badge.searchable {
   align-items: center;
   justify-content: center;
   gap: 5px;
+  width: 54px;
+  height: 54px;
+  flex: 0 0 54px;
+  padding: 6px;
+  border-radius: 15px;
+  text-decoration: none;
+  color: var(--text-primary);
+  transition: background 0.16s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dock.show-labels .dock-item {
   width: 74px;
   height: 64px;
   flex: 0 0 74px;
   padding: 6px 4px;
-  border-radius: 15px;
-  text-decoration: none;
-  color: var(--text-primary);
-  transition: background 0.16s ease, transform 0.16s ease;
 }
 
 .dock-item.recent {
@@ -962,25 +1013,27 @@ html[data-tone="light"] .suggestion-badge.searchable {
 .dock-item:hover,
 .dock-item:focus-visible {
   opacity: 1;
-  background: rgba(255, 255, 255, 0.12);
-  transform: translateY(-2px);
+  background: var(--surface-hover);
+  transform: translateY(-4px) scale(1.08);
   outline: none;
 }
 
-html[data-tone="light"] .dock-item:hover,
-html[data-tone="light"] .dock-item:focus-visible {
-  background: rgba(20, 30, 44, 0.08);
-}
-
 .dock-icon {
-  width: 34px;
-  height: 34px;
-  border-radius: 9px;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
   object-fit: contain;
   flex-shrink: 0;
 }
 
+.dock.show-labels .dock-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+}
+
 .dock-label {
+  display: none;
   font-size: 0.7rem;
   color: var(--text-secondary);
   width: 100%;
@@ -990,13 +1043,22 @@ html[data-tone="light"] .dock-item:focus-visible {
   white-space: nowrap;
 }
 
+.dock.show-labels .dock-label {
+  display: block;
+}
+
 .status-dot {
   position: absolute;
-  top: 6px;
-  right: 11px;
+  top: 5px;
+  right: 5px;
   width: 7px;
   height: 7px;
   border-radius: 50%;
+}
+
+.dock.show-labels .status-dot {
+  top: 6px;
+  right: 11px;
 }
 
 .status-dot.degraded {
@@ -1229,21 +1291,45 @@ html[data-tone="light"] .dock-item:focus-visible {
 
 .weather-hero {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 14px;
   flex-wrap: wrap;
 }
 
+.weather-hero-main {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.weather-hero-icon {
+  width: 52px;
+  height: 52px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--glass-border);
+  flex-shrink: 0;
+}
+
+.weather-hero-icon svg {
+  width: 34px;
+  height: 34px;
+}
+
 .weather-temp-lg {
-  font-size: 3rem;
+  font-size: 2.9rem;
   font-weight: 500;
   letter-spacing: -0.04em;
   line-height: 1;
 }
 
 .weather-cond-lg {
-  font-size: 1rem;
+  margin-top: 4px;
+  font-size: 0.92rem;
   color: var(--text-secondary);
 }
 
@@ -1254,9 +1340,9 @@ html[data-tone="light"] .dock-item:focus-visible {
 }
 
 .weather-stat {
-  padding: 10px 12px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.05);
+  padding: 10px 13px;
+  border-radius: 14px;
+  background: var(--surface-card);
   border: 1px solid var(--glass-border);
   display: flex;
   flex-direction: column;
@@ -1264,73 +1350,165 @@ html[data-tone="light"] .dock-item:focus-visible {
 }
 
 .weather-stat-label {
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   color: var(--text-muted);
   text-transform: uppercase;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
 }
 
 .weather-stat-val {
   font-size: 0.94rem;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
-.weather-hourly {
-  display: flex;
-  gap: 8px;
-  overflow-x: auto;
-  padding-bottom: 4px;
-  scrollbar-width: thin;
-}
-
-.weather-hour-card {
-  flex: 0 0 64px;
-  padding: 10px 6px;
-  border-radius: 13px;
-  background: rgba(255, 255, 255, 0.05);
+/* Unified frosted Apple Weather hourly strip (zero boxy card clutter) */
+.weather-hourly-card {
+  position: relative;
+  border-radius: 18px;
+  background: var(--surface-card);
   border: 1px solid var(--glass-border);
+  padding: 12px 8px 10px;
+  overflow: hidden;
+}
+
+.weather-hourly-scroll {
+  overflow-x: auto;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+}
+
+.weather-hourly-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.weather-hourly-inner {
+  display: inline-flex;
+  flex-direction: column;
+  min-width: 100%;
+}
+
+.weather-hourly-track {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(52px, 1fr);
+  min-width: 100%;
+}
+
+.weather-sparkline {
+  width: 100%;
+  height: 26px;
+  display: block;
+  margin-top: 2px;
+  margin-bottom: -2px;
+  pointer-events: none;
+}
+
+.weather-hour-col {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
-  font-size: 0.8rem;
+  gap: 7px;
+  padding: 8px 4px 7px;
+  border-radius: 13px;
+  scroll-snap-align: start;
+  transition: background 0.14s ease;
+}
+
+.weather-hour-col.now {
+  background: var(--surface-hover);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 .weather-hour-time {
-  font-size: 0.73rem;
+  font-size: 0.72rem;
+  font-weight: 500;
   color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.weather-hour-col.now .weather-hour-time {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.weather-icon-svg {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.weather-icon-svg svg {
+  width: 22px;
+  height: 22px;
+}
+
+.weather-hour-temp {
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 
 .weather-hour-precip {
-  font-size: 0.7rem;
-  color: var(--accent);
+  font-size: 0.69rem;
+  font-weight: 500;
+  color: var(--precip-color);
   min-height: 14px;
+  font-variant-numeric: tabular-nums;
 }
 
 .weather-daily {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  border-radius: 18px;
+  background: var(--surface-card);
+  border: 1px solid var(--glass-border);
+  overflow: hidden;
 }
 
 .weather-day-row {
   display: grid;
-  grid-template-columns: 54px 36px 40px 1fr 40px;
+  grid-template-columns: 52px 54px 36px 1fr 36px;
   align-items: center;
   gap: 10px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid var(--glass-border);
-  font-size: 0.86rem;
+  padding: 10px 15px;
+  border-bottom: 1px solid var(--glass-border);
+  font-size: 0.87rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.weather-day-row:last-child {
+  border-bottom: 0;
+}
+
+.weather-day-icon-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.weather-day-precip {
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--precip-color);
 }
 
 .weather-bar-track {
   position: relative;
-  height: 6px;
+  height: 5px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.1);
   overflow: hidden;
+}
+
+html[data-tone="light"] .weather-bar-track {
+  background: rgba(20, 32, 46, 0.12);
 }
 
 .weather-bar-fill {
@@ -1338,7 +1516,7 @@ html[data-tone="light"] .dock-item:focus-visible {
   top: 0;
   bottom: 0;
   border-radius: 999px;
-  background: linear-gradient(90deg, #7fb3e8, #e6b87c);
+  background: linear-gradient(90deg, #74b4f0, #eab676);
 }
 
 /* --- Pluggable Notes & Settings Controls --- */
@@ -1501,12 +1679,8 @@ html[data-tone="light"] .settings-nav-btn.active {
   flex-direction: column;
   border-radius: 16px;
   border: 1px solid var(--glass-border);
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-card);
   overflow: hidden;
-}
-
-html[data-tone="light"] .settings-card {
-  background: rgba(255, 255, 255, 0.52);
 }
 
 .settings-card > .toggle-row {
@@ -1892,6 +2066,12 @@ html[data-tone="light"] .switch-track {
   }
 
   .dock-item {
+    width: 50px;
+    height: 50px;
+    flex: 0 0 50px;
+  }
+
+  .dock.show-labels .dock-item {
     width: 68px;
     height: 60px;
     flex: 0 0 68px;
@@ -1953,5 +2133,28 @@ html[data-tone="light"] .switch-track {
 
   .settings-pane {
     padding: 16px;
+  }
+
+  .field-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .toggle-row {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
+  .command-input,
+  .text-input,
+  .mini-select,
+  .notes-area {
+    font-size: 16px;
+  }
+
+  .text-input,
+  .mini-select,
+  .btn {
+    min-height: 44px;
   }
 }

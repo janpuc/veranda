@@ -1,12 +1,9 @@
 package plugins
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/janpuc/veranda/internal/model"
@@ -35,46 +32,15 @@ func (m *Manager) CreateNote(ctx context.Context, text string) error {
 	}
 
 	base := strings.TrimRight(cfg.URL, "/")
+	headers := bearerHeader(cfg.APIKey)
 	switch strings.ToLower(cfg.Provider) {
 	case "karakeep":
-		body, _ := json.Marshal(map[string]string{
+		return m.postJSON(ctx, base+"/api/v1/bookmarks", headers, map[string]string{
 			"type": "text",
 			"text": text,
-		})
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/bookmarks", bytes.NewReader(body))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := m.client.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			return fmt.Errorf("karakeep note failed (%d)", resp.StatusCode)
-		}
-		return nil
-
+		}, nil)
 	case "memos":
-		body, _ := json.Marshal(map[string]string{"content": text})
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/v1/memos", bytes.NewReader(body))
-		if err != nil {
-			return err
-		}
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-		req.Header.Set("Content-Type", "application/json")
-		resp, err := m.client.Do(req)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode >= 300 {
-			return fmt.Errorf("memos note failed (%d)", resp.StatusCode)
-		}
-		return nil
-
+		return m.postJSON(ctx, base+"/api/v1/memos", headers, map[string]string{"content": text}, nil)
 	default:
 		return fmt.Errorf("unsupported notes provider %q", cfg.Provider)
 	}
@@ -87,21 +53,9 @@ func (m *Manager) ListNotes(ctx context.Context) ([]model.NoteItem, error) {
 	}
 
 	base := strings.TrimRight(cfg.URL, "/")
+	headers := bearerHeader(cfg.APIKey)
 	switch strings.ToLower(cfg.Provider) {
 	case "karakeep":
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/bookmarks?limit=20", nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-		resp, err := m.client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("karakeep list status %d", resp.StatusCode)
-		}
 		var parsed struct {
 			Bookmarks []struct {
 				ID        string `json:"id"`
@@ -112,7 +66,7 @@ func (m *Manager) ListNotes(ctx context.Context) ([]model.NoteItem, error) {
 				} `json:"content"`
 			} `json:"bookmarks"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		if err := m.getJSON(ctx, base+"/api/v1/bookmarks?limit=20", headers, &parsed); err != nil {
 			return nil, err
 		}
 		out := []model.NoteItem{}
@@ -128,19 +82,6 @@ func (m *Manager) ListNotes(ctx context.Context) ([]model.NoteItem, error) {
 		return out, nil
 
 	case "memos":
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/v1/memos?pageSize=10", nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-		resp, err := m.client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("memos list status %d", resp.StatusCode)
-		}
 		var parsed struct {
 			Memos []struct {
 				Name       string `json:"name"`
@@ -148,7 +89,7 @@ func (m *Manager) ListNotes(ctx context.Context) ([]model.NoteItem, error) {
 				CreateTime string `json:"createTime"`
 			} `json:"memos"`
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
+		if err := m.getJSON(ctx, base+"/api/v1/memos?pageSize=10", headers, &parsed); err != nil {
 			return nil, err
 		}
 		out := make([]model.NoteItem, 0, len(parsed.Memos))

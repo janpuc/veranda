@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Veranda - A quiet 0 ms startpage for your homelab</title>
+    <meta
+      name="description"
+      content="Veranda is an offline-first personal startpage and Kubernetes service portal that opens in 0 ms on desktop and phone."
+    />
+    <link rel="icon" type="image/svg+xml" href="./assets/veranda.svg" />
+    <link rel="stylesheet" href="./assets/site.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <div class="nav-inner">
+        <a class="brand" href="./">
+          <img src="./assets/veranda.svg" alt="" />
+          <span>Veranda</span>
+        </a>
+        <nav class="nav-links">
+          <a href="./docs/">Docs</a>
+          <a href="https://github.com/janpuc/veranda/releases">Releases</a>
+          <a href="https://github.com/janpuc/veranda">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      <section class="hero">
+        <span class="eyebrow">0 ms offline startpage · Under 25 MB RAM · Kubernetes &amp; Docker</span>
+        <h1>A quiet startpage for your homelab.</h1>
+        <p>
+          Veranda opens instantly from local cache, discovers your services automatically, and stays calm until you
+          start typing.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="./docs/">Read the Docs</a>
+          <a class="btn" href="https://github.com/janpuc/veranda/releases">Download Extension</a>
+          <a class="btn" href="https://github.com/janpuc/veranda">GitHub</a>
+        </div>
+      </section>
+
+      <section class="showcase" aria-label="Interactive preview">
+        <div class="window-frame">
+          <div class="window-bar">
+            <span class="window-dot"></span>
+            <span class="window-dot"></span>
+            <span class="window-dot"></span>
+            <span class="window-url">getveranda.dev</span>
+          </div>
+          <div class="window-screen">
+            <img id="showcase-img" src="./assets/images/alpine-dusk.webp" alt="Veranda Alpine Dusk depth scene" />
+          </div>
+        </div>
+
+        <div class="scene-pills" role="tablist" aria-label="Preview scenes">
+          <button class="scene-pill active" type="button" data-scene="alpine">Alpine Dusk</button>
+          <button class="scene-pill" type="button" data-scene="misty">Misty Pines (Light)</button>
+          <button class="scene-pill" type="button" data-scene="mesa">Bang Search</button>
+          <button class="scene-pill" type="button" data-scene="settings">Settings</button>
+        </div>
+        <p id="showcase-caption" class="scene-caption">
+          Alpine Dusk with depth-layered clock, weather pill, icon-only macOS dock, and hover tooltip.
+        </p>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">Designed to disappear</h2>
+        <p class="section-sub">Nothing blinks, nothing begs for attention, and every new tab renders before your fingers hit the keyboard.</p>
+        <div class="feature-grid">
+          <article class="card">
+            <h3>True 0 ms open, even offline</h3>
+            <p>
+              Zero SPA framework overhead. A Service Worker PWA and matching Manifest V3 extension render instantly from
+              local cache with bundled fonts and icons.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Depth-layered scenes</h3>
+            <p>
+              Five curated WebP landscapes with alpha foreground cutouts anchor the clock behind peaks, pines, and mesas
+              across desktop and phone screens.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Zero-shift omnibox &amp; /go</h3>
+            <p>
+              Open URLs directly, jump to visited sites with real favicons, search with !bang chips, or ask a secondary
+              AI assistant grounded in your apps and web search.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Kubernetes &amp; VerandaEntry CRD</h3>
+            <p>
+              Auto-discovers HTTPRoute, Ingress, and Service resources, deduplicates split-horizon routes, and supports
+              secret-backed external entries in GitOps.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Strictly opt-in plugins</h3>
+            <p>
+              Enable Open-Meteo weather, Gatus or Uptime Kuma status, Home Assistant scenes, Immich wallpapers, Karakeep
+              or Memos notes, and custom webhooks in one YAML file.
+            </p>
+          </article>
+          <article class="card">
+            <h3>Flexible profiles &amp; macOS dock</h3>
+            <p>
+              Configure 1, 2, or 10+ profiles with schedules, per-profile rules, and a compact icon-only dock with
+              recently opened apps after a vertical divider.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="section">
+        <h2 class="section-title">Deploy in under a minute</h2>
+        <p class="section-sub">Available as an OCI Helm chart (with CRDs bundled), multi-arch container image, or single Go binary.</p>
+        <div class="install-box">
+          <div class="install-tabs">
+            <div class="install-tab-group">
+              <button class="tab-btn active" type="button" data-install="helm">Helm (OCI)</button>
+              <button class="tab-btn" type="button" data-install="docker">Docker</button>
+              <button class="tab-btn" type="button" data-install="demo">Local Demo</button>
+            </div>
+            <button id="install-copy" class="copy-btn" type="button">Copy</button>
+          </div>
+          <pre><code id="install-code">helm install veranda oci://ghcr.io/janpuc/charts/veranda \
+  --namespace veranda --create-namespace \
+  --set config.server.publicUrl="https://veranda.example.com" \
+  --set route.enabled=true \
+  --set route.hostnames[0]="veranda.example.com"</code></pre>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="footer-inner">
+        <span>Veranda · getveranda.dev</span>
+        <div class="footer-links">
+          <a href="./docs/">Documentation</a>
+          <a href="https://github.com/janpuc/veranda/tree/main/docs/decisions">Architecture ADRs</a>
+          <a href="https://github.com/janpuc/veranda">GitHub</a>
+        </div>
+      </div>
+    </footer>
+
+    <script src="./assets/site.js"></script>
+  </body>
+</html>

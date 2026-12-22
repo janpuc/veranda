@@ -1,0 +1,133 @@
+image:
+  repository: ghcr.io/janpuc/veranda
+  pullPolicy: IfNotPresent
+  # Overrides image tag (defaults to Chart appVersion)
+  tag: ""
+  # Optional sha256 digest (for example sha256:abcdef)
+  digest: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  automount: true
+  annotations: {}
+  name: ""
+
+rbac:
+  create: true
+  # Grant read-only "get" on Secrets across namespaces (required only if using secretRef or *From in VerandaEntry)
+  readSecrets: false
+  # Grant write access on VerandaEntry CRs (required only if setting discovery.kubernetes.syncCrd: true)
+  manageVerandaEntries: false
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  fsGroup: 1000
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# Additional environment variables (supports valueFrom/secretKeyRef)
+env:
+  - name: GOMEMLIMIT
+    value: "20MiB"
+
+# Load secrets for ${ENV_VAR} expansion inside config (e.g. OIDC, session secret, API keys)
+envFrom: []
+# - secretRef:
+#     name: veranda-secrets
+
+# Full veranda.yaml configuration mounted at /config/veranda.yaml
+config:
+  server:
+    listenAddr: ":8080"
+    publicUrl: "https://veranda.example.com"
+    dataDir: "/data"
+    annotationPrefix: "getveranda.dev"
+    searchUrl: "https://www.google.com/search?q={query}"
+    nightStartHour: 22
+    nightEndHour: 6
+  auth:
+    mode: none
+  profiles:
+    - id: chill
+      name: Chill
+    - id: work
+      name: Work
+  discovery:
+    kubernetes:
+      enabled: true
+      defaultKinds: ["httproute", "ingress"]
+      syncCrd: false
+  dock:
+    maxPinned: 8
+    recentCount: 3
+  plugins: {}
+
+persistence:
+  enabled: true
+  existingClaim: ""
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 1Gi
+  annotations: {}
+
+service:
+  type: ClusterIP
+  port: 80
+  annotations: {}
+
+# Gateway API HTTPRoute (preferred for modern clusters)
+route:
+  enabled: false
+  annotations: {}
+  parentRefs: []
+  # - name: envoy-external
+  #   namespace: network
+  hostnames: []
+  # - veranda.example.com
+
+# Legacy Kubernetes Ingress
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: veranda.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+serviceMonitor:
+  enabled: false
+  interval: 1m
+  scrapeTimeout: 10s
+  labels: {}
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    memory: 64Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

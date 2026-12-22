@@ -90,101 +90,42 @@ func (r *Registry) startKubernetes(ctx context.Context) error {
 	}
 
 	ingInf := factory.Networking().V1().Ingresses().Informer()
-	_, _ = ingInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc: func(obj any) {
-			if ing, ok := obj.(*networkingv1.Ingress); ok {
-				app, inc := ParseIngress(r.cfg.Server.AnnotationPrefix, ing, r.cfg.K8sDiscoverKind("ingress"))
-				r.upsert("kubernetes", fmt.Sprintf("ingress/%s/%s", ing.Namespace, ing.Name), app, inc)
-				syncGeneratedEntry(ing, "networking.k8s.io/v1", "Ingress", app, inc)
-			}
-		},
-		UpdateFunc: func(_, obj any) {
-			if ing, ok := obj.(*networkingv1.Ingress); ok {
-				app, inc := ParseIngress(r.cfg.Server.AnnotationPrefix, ing, r.cfg.K8sDiscoverKind("ingress"))
-				r.upsert("kubernetes", fmt.Sprintf("ingress/%s/%s", ing.Namespace, ing.Name), app, inc)
-				syncGeneratedEntry(ing, "networking.k8s.io/v1", "Ingress", app, inc)
-			}
-		},
-		DeleteFunc: func(obj any) {
-			if ing, ok := unwrapObject[*networkingv1.Ingress](obj); ok {
-				r.remove("kubernetes", fmt.Sprintf("ingress/%s/%s", ing.Namespace, ing.Name))
-			}
-		},
+	watchInformer(ingInf, &syncFuncs, func(ing *networkingv1.Ingress) {
+		app, inc := ParseIngress(r.cfg.Server.AnnotationPrefix, ing, r.cfg.K8sDiscoverKind("ingress"))
+		r.upsert("kubernetes", fmt.Sprintf("ingress/%s/%s", ing.Namespace, ing.Name), app, inc)
+		syncGeneratedEntry(ing, "networking.k8s.io/v1", "Ingress", app, inc)
+	}, func(ing *networkingv1.Ingress) {
+		r.remove("kubernetes", fmt.Sprintf("ingress/%s/%s", ing.Namespace, ing.Name))
 	})
-	syncFuncs = append(syncFuncs, ingInf.HasSynced)
 
 	svcInf := factory.Core().V1().Services().Informer()
-	_, _ = svcInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc: func(obj any) {
-			if svc, ok := obj.(*corev1.Service); ok {
-				app, inc := ParseService(r.cfg.Server.AnnotationPrefix, svc, r.cfg.K8sDiscoverKind("service"))
-				r.upsert("kubernetes", fmt.Sprintf("service/%s/%s", svc.Namespace, svc.Name), app, inc)
-				syncGeneratedEntry(svc, "v1", "Service", app, inc)
-			}
-		},
-		UpdateFunc: func(_, obj any) {
-			if svc, ok := obj.(*corev1.Service); ok {
-				app, inc := ParseService(r.cfg.Server.AnnotationPrefix, svc, r.cfg.K8sDiscoverKind("service"))
-				r.upsert("kubernetes", fmt.Sprintf("service/%s/%s", svc.Namespace, svc.Name), app, inc)
-				syncGeneratedEntry(svc, "v1", "Service", app, inc)
-			}
-		},
-		DeleteFunc: func(obj any) {
-			if svc, ok := unwrapObject[*corev1.Service](obj); ok {
-				r.remove("kubernetes", fmt.Sprintf("service/%s/%s", svc.Namespace, svc.Name))
-			}
-		},
+	watchInformer(svcInf, &syncFuncs, func(svc *corev1.Service) {
+		app, inc := ParseService(r.cfg.Server.AnnotationPrefix, svc, r.cfg.K8sDiscoverKind("service"))
+		r.upsert("kubernetes", fmt.Sprintf("service/%s/%s", svc.Namespace, svc.Name), app, inc)
+		syncGeneratedEntry(svc, "v1", "Service", app, inc)
+	}, func(svc *corev1.Service) {
+		r.remove("kubernetes", fmt.Sprintf("service/%s/%s", svc.Namespace, svc.Name))
 	})
-	syncFuncs = append(syncFuncs, svcInf.HasSynced)
 
 	if hasRoutes && dynFactory != nil {
 		routeInf := dynFactory.ForResource(httpRouteGVR).Informer()
-		_, _ = routeInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
-			AddFunc: func(obj any) {
-				if u, ok := obj.(*unstructured.Unstructured); ok {
-					app, inc := ParseHTTPRoute(r.cfg.Server.AnnotationPrefix, u, r.cfg.K8sDiscoverKind("httproute"))
-					r.upsert("kubernetes", fmt.Sprintf("httproute/%s/%s", u.GetNamespace(), u.GetName()), app, inc)
-					syncGeneratedEntry(u, "gateway.networking.k8s.io/v1", "HTTPRoute", app, inc)
-				}
-			},
-			UpdateFunc: func(_, obj any) {
-				if u, ok := obj.(*unstructured.Unstructured); ok {
-					app, inc := ParseHTTPRoute(r.cfg.Server.AnnotationPrefix, u, r.cfg.K8sDiscoverKind("httproute"))
-					r.upsert("kubernetes", fmt.Sprintf("httproute/%s/%s", u.GetNamespace(), u.GetName()), app, inc)
-					syncGeneratedEntry(u, "gateway.networking.k8s.io/v1", "HTTPRoute", app, inc)
-				}
-			},
-			DeleteFunc: func(obj any) {
-				if u, ok := unwrapObject[*unstructured.Unstructured](obj); ok {
-					r.remove("kubernetes", fmt.Sprintf("httproute/%s/%s", u.GetNamespace(), u.GetName()))
-				}
-			},
+		watchInformer(routeInf, &syncFuncs, func(u *unstructured.Unstructured) {
+			app, inc := ParseHTTPRoute(r.cfg.Server.AnnotationPrefix, u, r.cfg.K8sDiscoverKind("httproute"))
+			r.upsert("kubernetes", fmt.Sprintf("httproute/%s/%s", u.GetNamespace(), u.GetName()), app, inc)
+			syncGeneratedEntry(u, "gateway.networking.k8s.io/v1", "HTTPRoute", app, inc)
+		}, func(u *unstructured.Unstructured) {
+			r.remove("kubernetes", fmt.Sprintf("httproute/%s/%s", u.GetNamespace(), u.GetName()))
 		})
-		syncFuncs = append(syncFuncs, routeInf.HasSynced)
 	}
 
 	if hasEntries && dynFactory != nil {
 		entryInf := dynFactory.ForResource(verandaEntryGVR).Informer()
-		_, _ = entryInf.AddEventHandler(cache.ResourceEventHandlerFuncs{
-			AddFunc: func(obj any) {
-				if u, ok := obj.(*unstructured.Unstructured); ok {
-					app, inc := ParseVerandaEntry(ctx, u, readSecret)
-					r.upsert("crd", fmt.Sprintf("crd/%s/%s", u.GetNamespace(), u.GetName()), app, inc)
-				}
-			},
-			UpdateFunc: func(_, obj any) {
-				if u, ok := obj.(*unstructured.Unstructured); ok {
-					app, inc := ParseVerandaEntry(ctx, u, readSecret)
-					r.upsert("crd", fmt.Sprintf("crd/%s/%s", u.GetNamespace(), u.GetName()), app, inc)
-				}
-			},
-			DeleteFunc: func(obj any) {
-				if u, ok := unwrapObject[*unstructured.Unstructured](obj); ok {
-					r.remove("crd", fmt.Sprintf("crd/%s/%s", u.GetNamespace(), u.GetName()))
-				}
-			},
+		watchInformer(entryInf, &syncFuncs, func(u *unstructured.Unstructured) {
+			app, inc := ParseVerandaEntry(ctx, u, readSecret)
+			r.upsert("crd", fmt.Sprintf("crd/%s/%s", u.GetNamespace(), u.GetName()), app, inc)
+		}, func(u *unstructured.Unstructured) {
+			r.remove("crd", fmt.Sprintf("crd/%s/%s", u.GetNamespace(), u.GetName()))
 		})
-		syncFuncs = append(syncFuncs, entryInf.HasSynced)
 	}
 
 	factory.Start(ctx.Done())
@@ -481,6 +422,27 @@ func buildRestConfig(kubeconfigPath string) (*rest.Config, error) {
 	}
 	loadingRules := clientcmd.NewDefaultClientConfigLoadingRules()
 	return clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loadingRules, &clientcmd.ConfigOverrides{}).ClientConfig()
+}
+
+func watchInformer[T any](inf cache.SharedIndexInformer, syncFuncs *[]cache.InformerSynced, onUpsert func(T), onDelete func(T)) {
+	_, _ = inf.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc: func(obj any) {
+			if item, ok := obj.(T); ok {
+				onUpsert(item)
+			}
+		},
+		UpdateFunc: func(_, obj any) {
+			if item, ok := obj.(T); ok {
+				onUpsert(item)
+			}
+		},
+		DeleteFunc: func(obj any) {
+			if item, ok := unwrapObject[T](obj); ok {
+				onDelete(item)
+			}
+		},
+	})
+	*syncFuncs = append(*syncFuncs, inf.HasSynced)
 }
 
 func unwrapObject[T any](obj any) (T, bool) {

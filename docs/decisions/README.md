@@ -12,6 +12,8 @@ This directory stores architectural decisions for Veranda using [MADR](https://a
 - [ADR-0005](0005-omnibox-ranking-bangs-and-grounded-ai.md): Omnibox ranking, bang chips, `/go` redirects, and grounded secondary AI
 - [ADR-0006](0006-image-anchored-depth-clock-and-locked-viewport.md): Image-anchored depth clock and locked full-viewport canvas
 - [ADR-0007](0007-openable-vs-searchable-apps-and-settings-redesign.md): Distinguish open-only apps from searchable apps and redesign Settings
+- [ADR-0008](0008-oci-helm-chart-and-static-docs-site.md): Publish OCI Helm chart with bundled CRD and deploy static website/docs
+- [ADR-0009](0009-extension-search-engine-override.md): Register Veranda as a browser search engine in the extension with local DNR routing
 
 ## Adding a New Decision
 

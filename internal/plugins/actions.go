@@ -3,7 +3,6 @@ package plugins
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,28 +21,13 @@ func (m *Manager) refreshHAScenes(ctx context.Context) {
 	if cfg == nil || strings.ToLower(cfg.Provider) != "home-assistant" {
 		return
 	}
-	endpoint := strings.TrimRight(cfg.URL, "/") + "/api/states"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return
-	}
-	req.Header.Set("Authorization", "Bearer "+cfg.Token)
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return
-	}
-
 	var states []struct {
 		EntityID   string `json:"entity_id"`
 		Attributes struct {
 			FriendlyName string `json:"friendly_name"`
 		} `json:"attributes"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&states); err != nil {
+	if err := m.getJSON(ctx, strings.TrimRight(cfg.URL, "/")+"/api/states", bearerHeader(cfg.Token), &states); err != nil {
 		return
 	}
 
@@ -62,10 +46,7 @@ func (m *Manager) refreshHAScenes(ctx context.Context) {
 				continue
 			}
 		}
-		name := st.Attributes.FriendlyName
-		if name == "" {
-			name = strings.TrimPrefix(st.EntityID, "scene.")
-		}
+		name := firstNonEmpty(st.Attributes.FriendlyName, strings.TrimPrefix(st.EntityID, "scene."))
 		scenes = append(scenes, model.Scene{ID: st.EntityID, Name: name})
 	}
 	sort.Slice(scenes, func(i, j int) bool { return scenes[i].Name < scenes[j].Name })
@@ -87,22 +68,13 @@ func (m *Manager) TriggerHAScene(ctx context.Context, entityID string) error {
 	if !strings.HasPrefix(entityID, "scene.") {
 		return errors.New("invalid scene entity id")
 	}
-	body, _ := json.Marshal(map[string]string{"entity_id": entityID})
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(cfg.URL, "/")+"/api/services/scene/turn_on", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+cfg.Token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 300 {
-		return fmt.Errorf("ha scene trigger failed (%d)", resp.StatusCode)
-	}
-	return nil
+	return m.postJSON(
+		ctx,
+		strings.TrimRight(cfg.URL, "/")+"/api/services/scene/turn_on",
+		bearerHeader(cfg.Token),
+		map[string]string{"entity_id": entityID},
+		nil,
+	)
 }
 
 // ExecuteCustomCommand runs a declarative HTTP command defined in veranda.yaml.
@@ -167,33 +139,20 @@ func (m *Manager) ExecuteCustomCommand(ctx context.Context, idOrTrigger, query s
 		return "", fmt.Errorf("custom command failed (%d)", resp.StatusCode)
 	}
 
-	toast := target.Toast
-	if toast == "" {
-		toast = target.Name + " completed"
-	}
-	return toast, nil
+	return firstNonEmpty(target.Toast, target.Name+" completed"), nil
 }
 
 func (m *Manager) refreshCustomAmbient(ctx context.Context, id string, cfg config.CustomAmbientConfig) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, cfg.URL, nil)
-	if err != nil {
-		return
-	}
-	for k, v := range cfg.Headers {
-		req.Header.Set(k, v)
-	}
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
+	var payload any
+	if err := m.getJSON(ctx, cfg.URL, cfg.Headers, &payload); err != nil {
 		return
 	}
 
-	var payload any
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 256*1024)).Decode(&payload); err != nil {
-		return
+	clearPill := func() {
+		m.mu.Lock()
+		delete(m.ambientPills, id)
+		m.mu.Unlock()
+		m.notify()
 	}
 
 	if strings.TrimSpace(cfg.ShowWhen) != "" {
@@ -203,10 +162,7 @@ func (m *Manager) refreshCustomAmbient(ctx context.Context, id string, cfg confi
 		}
 		cond = strings.ToLower(strings.TrimSpace(cond))
 		if cond == "" || cond == "false" || cond == "0" || cond == "<no value>" {
-			m.mu.Lock()
-			delete(m.ambientPills, id)
-			m.mu.Unlock()
-			m.notify()
+			clearPill()
 			return
 		}
 	}
@@ -217,10 +173,7 @@ func (m *Manager) refreshCustomAmbient(ctx context.Context, id string, cfg confi
 	}
 	text = strings.TrimSpace(text)
 	if text == "" || text == "<no value>" {
-		m.mu.Lock()
-		delete(m.ambientPills, id)
-		m.mu.Unlock()
-		m.notify()
+		clearPill()
 		return
 	}
 

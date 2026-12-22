@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Getting Started - Veranda Docs</title>
+    <meta name="description" content="Install Veranda with the OCI Helm chart, Flux, Docker Compose, or a local demo binary." />
+    <link rel="icon" type="image/svg+xml" href="../assets/veranda.svg" />
+    <link rel="stylesheet" href="../assets/site.css" />
+  </head>
+  <body>
+    <header class="nav">
+      <div class="nav-inner">
+        <a class="brand" href="../">
+          <img src="../assets/veranda.svg" alt="" />
+          <span>Veranda</span>
+        </a>
+        <nav class="nav-links">
+          <a class="active" href="./">Docs</a>
+          <a href="https://github.com/janpuc/veranda/releases">Releases</a>
+          <a href="https://github.com/janpuc/veranda">GitHub</a>
+        </nav>
+      </div>
+    </header>
+
+    <div class="docs-layout">
+      <aside class="docs-sidebar" aria-label="Documentation">
+        <span class="docs-sidebar-label">Guide</span>
+        <a class="active" href="./">Getting Started</a>
+        <a href="./configuration.html">Configuration</a>
+        <a href="./discovery.html">Discovery &amp; CRD</a>
+        <a href="./plugins.html">Plugins</a>
+        <a href="./extension.html">Extension &amp; /go</a>
+      </aside>
+
+      <main class="docs-content">
+        <h1>Getting Started</h1>
+        <p>
+          Veranda ships as an OCI Helm chart with the <code>VerandaEntry</code> CRD bundled, a multi-arch container
+          image (<code>linux/amd64</code> and <code>linux/arm64</code>), and a single Go binary. Typical memory use is
+          under 25 MB.
+        </p>
+
+        <h2>Helm Chart (OCI)</h2>
+        <p>
+          The chart bundles <code>crds/verandaentry.yaml</code>, so Helm installs the <code>VerandaEntry</code> CRD
+          automatically on first install alongside a read-only ClusterRole, hardened non-root Deployment, PVC, and
+          optional Gateway API <code>HTTPRoute</code> or legacy <code>Ingress</code>.
+        </p>
+        <pre><code>helm install veranda oci://ghcr.io/janpuc/charts/veranda \
+  --namespace veranda --create-namespace \
+  --set config.server.publicUrl="https://veranda.example.com" \
+  --set route.enabled=true \
+  --set route.parentRefs[0].name=envoy-external \
+  --set route.parentRefs[0].namespace=network \
+  --set route.hostnames[0]="veranda.example.com"</code></pre>
+
+        <div class="callout">
+          <strong>Secrets in VerandaEntry:</strong> ClusterRole read access on Secrets is off by default. Set
+          <code>rbac.readSecrets=true</code> only when you reference Secrets in <code>VerandaEntry</code> resources.
+        </div>
+
+        <h2>Flux GitOps (OCIRepository + HelmRelease)</h2>
+        <p>
+          With Flux, set <code>crds: CreateReplace</code> so CRD schema updates roll out automatically on chart
+          upgrades.
+        </p>
+        <pre><code>apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: veranda
+  namespace: selfhosted
+spec:
+  interval: 15m
+  url: oci://ghcr.io/janpuc/charts/veranda
+  ref:
+    semver: "&gt;=0.6.0"
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: veranda
+  namespace: selfhosted
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: veranda
+  install:
+    crds: CreateReplace
+  upgrade:
+    crds: CreateReplace
+  values:
+    envFrom:
+      - secretRef:
+          name: veranda-secrets
+    config:
+      server:
+        publicUrl: "https://veranda.example.com"
+        searchUrl: "https://search.example.com/search?q={query}"
+      auth:
+        mode: oidc
+        sessionSecret: "${VERANDA_SESSION_SECRET}"
+        oidc:
+          issuer: "https://id.example.com"
+          clientId: "${OIDC_CLIENT_ID}"
+          clientSecret: "${OIDC_CLIENT_SECRET}"
+    route:
+      enabled: true
+      parentRefs:
+        - name: envoy-external
+          namespace: network
+      hostnames:
+        - veranda.example.com</code></pre>
+
+        <h2>Docker Compose</h2>
+        <p>
+          Copy <code>veranda.example.yaml</code> to <code>veranda.yaml</code>, customize your static apps or Docker
+          discovery settings, and run:
+        </p>
+        <pre><code>services:
+  veranda:
+    image: ghcr.io/janpuc/veranda:latest
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      VERANDA_CONFIG: /config/veranda.yaml
+    volumes:
+      - ./veranda.yaml:/config/veranda.yaml:ro
+      - veranda_data:/data
+      # Optional: mount Docker socket for container label discovery
+      # - /var/run/docker.sock:/var/run/docker.sock:ro
+
+volumes:
+  veranda_data:</code></pre>
+
+        <h2>Local Demo Mode</h2>
+        <p>
+          Try Veranda locally without Kubernetes or Docker by enabling built-in demo apps:
+        </p>
+        <pre><code>git clone https://github.com/janpuc/veranda.git
+cd veranda
+make build
+VERANDA_DEMO_APPS=true VERANDA_DATA_DIR=./data ./bin/veranda</code></pre>
+        <p>Open <code>http://localhost:8080</code> in your browser.</p>
+
+        <h2>Chart Values Highlights</h2>
+        <table class="docs-table">
+          <thead>
+            <tr>
+              <th>Value</th>
+              <th>Default</th>
+              <th>Purpose</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>config</code></td>
+              <td>Minimal K8s config</td>
+              <td>Full <code>veranda.yaml</code> rendered into a ConfigMap with pod checksum rollout</td>
+            </tr>
+            <tr>
+              <td><code>envFrom</code></td>
+              <td><code>[]</code></td>
+              <td>Inject Secrets for <code>${ENV_VAR}</code> expansion inside <code>config</code></td>
+            </tr>
+            <tr>
+              <td><code>rbac.readSecrets</code></td>
+              <td><code>false</code></td>
+              <td>Grant read-only <code>get</code> on Secrets for <code>VerandaEntry</code> secret references</td>
+            </tr>
+            <tr>
+              <td><code>rbac.manageVerandaEntries</code></td>
+              <td><code>false</code></td>
+              <td>Grant write access on <code>VerandaEntry</code> when <code>syncCrd: true</code> is enabled</td>
+            </tr>
+            <tr>
+              <td><code>route.enabled</code></td>
+              <td><code>false</code></td>
+              <td>Create a Gateway API <code>HTTPRoute</code></td>
+            </tr>
+            <tr>
+              <td><code>ingress.enabled</code></td>
+              <td><code>false</code></td>
+              <td>Create a standard Kubernetes <code>Ingress</code></td>
+            </tr>
+            <tr>
+              <td><code>serviceMonitor.enabled</code></td>
+              <td><code>false</code></td>
+              <td>Create a Prometheus Operator <code>ServiceMonitor</code> for <code>/metrics</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </main>
+    </div>
+
+    <footer class="footer">
+      <div class="footer-inner">
+        <span>Veranda · getveranda.dev</span>
+        <div class="footer-links">
+          <a href="../">Home</a>
+          <a href="https://github.com/janpuc/veranda/tree/main/docs/decisions">Architecture ADRs</a>
+          <a href="https://github.com/janpuc/veranda">GitHub</a>
+        </div>
+      </div>
+    </footer>
+  </body>
+</html>

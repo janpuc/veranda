@@ -1,0 +1,19 @@
+Veranda has been deployed in namespace {{ .Release.Namespace }}.
+
+The VerandaEntry CRD (getveranda.dev/v1alpha1) is bundled with this chart so you can declare external or secret-backed apps right alongside your Kubernetes routes.
+
+{{- if .Values.route.enabled }}
+Access Veranda via your configured HTTPRoute hostname(s):
+{{- range .Values.route.hostnames }}
+  https://{{ . }}
+{{- end }}
+{{- else if .Values.ingress.enabled }}
+Access Veranda via your configured Ingress host(s):
+{{- range .Values.ingress.hosts }}
+  https://{{ .host }}
+{{- end }}
+{{- else }}
+To test locally, run:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "veranda.fullname" . }} 8080:{{ .Values.service.port }}
+Then open http://localhost:8080
+{{- end }}

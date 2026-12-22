@@ -2,9 +2,6 @@ package plugins
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -42,18 +39,6 @@ func (m *Manager) fetchGatus(ctx context.Context, rawURL string) (map[string]str
 	if !strings.Contains(endpoint, "/api/v1/endpoints/statuses") {
 		endpoint += "/api/v1/endpoints/statuses"
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := m.client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("gatus status %d", resp.StatusCode)
-	}
 
 	var statuses []struct {
 		Key     string `json:"key"`
@@ -62,7 +47,7 @@ func (m *Manager) fetchGatus(ctx context.Context, rawURL string) (map[string]str
 			Hostname string `json:"hostname"`
 		} `json:"results"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&statuses); err != nil {
+	if err := m.getJSON(ctx, endpoint, nil, &statuses); err != nil {
 		return nil, err
 	}
 
@@ -102,20 +87,8 @@ func (m *Manager) fetchUptimeKuma(ctx context.Context, baseURL, slug string) (ma
 		slug = "default"
 	}
 	base := strings.TrimRight(baseURL, "/")
+	escaped := url.PathEscape(slug)
 
-	// 1. Fetch monitor metadata (id -> name/url)
-	pageReq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/status-page/"+url.PathEscape(slug), nil)
-	if err != nil {
-		return nil, err
-	}
-	pageResp, err := m.client.Do(pageReq)
-	if err != nil {
-		return nil, err
-	}
-	defer pageResp.Body.Close()
-	if pageResp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("uptime-kuma page status %d", pageResp.StatusCode)
-	}
 	var pageData struct {
 		PublicGroupList []struct {
 			MonitorList []struct {
@@ -125,29 +98,16 @@ func (m *Manager) fetchUptimeKuma(ctx context.Context, baseURL, slug string) (ma
 			} `json:"monitorList"`
 		} `json:"publicGroupList"`
 	}
-	if err := json.NewDecoder(pageResp.Body).Decode(&pageData); err != nil {
+	if err := m.getJSON(ctx, base+"/api/status-page/"+escaped, nil, &pageData); err != nil {
 		return nil, err
 	}
 
-	// 2. Fetch latest heartbeats
-	hbReq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/api/status-page/heartbeat/"+url.PathEscape(slug), nil)
-	if err != nil {
-		return nil, err
-	}
-	hbResp, err := m.client.Do(hbReq)
-	if err != nil {
-		return nil, err
-	}
-	defer hbResp.Body.Close()
-	if hbResp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("uptime-kuma heartbeat status %d", hbResp.StatusCode)
-	}
 	var hbData struct {
 		HeartbeatList map[string][]struct {
 			Status int `json:"status"` // 1=up, 0=down, 2=pending
 		} `json:"heartbeatList"`
 	}
-	if err := json.NewDecoder(hbResp.Body).Decode(&hbData); err != nil {
+	if err := m.getJSON(ctx, base+"/api/status-page/heartbeat/"+escaped, nil, &hbData); err != nil {
 		return nil, err
 	}
 
@@ -158,9 +118,8 @@ func (m *Manager) fetchUptimeKuma(ctx context.Context, baseURL, slug string) (ma
 			if len(beats) == 0 {
 				continue
 			}
-			last := beats[len(beats)-1].Status
 			st := "ok"
-			switch last {
+			switch beats[len(beats)-1].Status {
 			case 0:
 				st = "down"
 			case 2:

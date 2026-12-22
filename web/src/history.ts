@@ -154,33 +154,41 @@ export function recordVisit(
   return next;
 }
 
+function extApi() {
+  const g = globalThis as unknown as { browser?: typeof chrome; chrome?: typeof chrome };
+  return g.browser || g.chrome;
+}
+
 export async function hasBrowserHistoryPermission(): Promise<boolean> {
-  if (!isExtensionContext() || typeof chrome === "undefined" || !chrome?.permissions) return false;
+  const api = extApi();
+  if (!isExtensionContext() || !api?.permissions) return false;
   try {
-    return await chrome.permissions.contains({ permissions: ["history", "bookmarks"] });
+    return await api.permissions.contains({ permissions: ["history", "bookmarks"] });
   } catch {
     return false;
   }
 }
 
 export async function requestBrowserHistoryPermission(): Promise<boolean> {
-  if (!isExtensionContext() || typeof chrome === "undefined" || !chrome?.permissions) return false;
+  const api = extApi();
+  if (!isExtensionContext() || !api?.permissions) return false;
   try {
-    return await chrome.permissions.request({ permissions: ["history", "bookmarks"] });
+    return await api.permissions.request({ permissions: ["history", "bookmarks"] });
   } catch {
     return false;
   }
 }
 
 export async function searchBrowserHistory(query: string): Promise<HistoryEntry[]> {
-  if (!isExtensionContext() || typeof chrome === "undefined") return [];
+  const api = extApi();
+  if (!isExtensionContext() || !api) return [];
   if (!loadExtensionConfig().browserHistoryEnabled) return [];
   const results: HistoryEntry[] = [];
   const seen = new Set<string>();
 
   try {
-    if (chrome?.history) {
-      const items = await chrome.history.search({ text: query, maxResults: 12, startTime: 0 });
+    if (api.history) {
+      const items = await api.history.search({ text: query, maxResults: 12, startTime: 0 });
       for (const it of items) {
         if (!it.url || !/^https?:\/\//i.test(it.url) || isSearchResultUrl(it.url)) continue;
         const key = canonicalUrl(it.url);
@@ -197,8 +205,8 @@ export async function searchBrowserHistory(query: string): Promise<HistoryEntry[
         if (results.length >= 6) break;
       }
     }
-    if (chrome?.bookmarks) {
-      const bms = await chrome.bookmarks.search(query);
+    if (api.bookmarks) {
+      const bms = await api.bookmarks.search(query);
       for (const bm of bms.slice(0, 6)) {
         if (!bm.url || !/^https?:\/\//i.test(bm.url) || isSearchResultUrl(bm.url)) continue;
         const key = canonicalUrl(bm.url);

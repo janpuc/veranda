@@ -183,6 +183,7 @@ type Prefs struct {
 	ClockFade       bool                   `json:"clockFade"`
 	DockMaxPinned   int                    `json:"dockMaxPinned"`   // 0 = server default
 	DockRecentCount int                    `json:"dockRecentCount"` // -1 = server default
+	DockShowLabels  bool                   `json:"dockShowLabels"`
 	AppOverrides    map[string]AppOverride `json:"appOverrides"`
 	CustomBangs     []CustomBang           `json:"customBangs"`
 	UpdatedAt       string                 `json:"updatedAt"`

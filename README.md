@@ -47,6 +47,10 @@ Use `getveranda.dev/<key>` on Kubernetes `HTTPRoute`, `Ingress`, or `Service` an
 | `profile.<id>.dock` | `"exclude"` | Per-profile override (`dock`, `search`, `weight`, `hidden`) |
 | `status-key` | `"apps_karakeep"` | Hostname match against status plugin |
 
+## Architecture Decisions
+
+Architectural decisions are recorded in [docs/decisions/](docs/decisions/README.md) using [MADR](https://adr.github.io/madr/).
+
 ## Browser Extension
 
 ```bash

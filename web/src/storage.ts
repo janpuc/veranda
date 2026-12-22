@@ -1,10 +1,10 @@
 import { defaultPrefs, defaultState } from "./defaults";
 import type { ExtensionSyncConfig, Prefs, Tone, VerandaState, WallpaperItem } from "./types";
 
-const STATE_KEY = "veranda.state.v2";
-const PREFS_KEY = "veranda.prefs.v2";
-const ETAG_KEY = "veranda.etag.v2";
-const DIRTY_KEY = "veranda.prefs.dirty.v2";
+const STATE_KEY = "veranda.state.v3";
+const PREFS_KEY = "veranda.prefs.v3";
+const ETAG_KEY = "veranda.etag.v3";
+const DIRTY_KEY = "veranda.prefs.dirty.v3";
 const BOOT_KEY = "veranda.boot";
 const EXT_KEY = "veranda.ext.v1";
 
@@ -111,12 +111,13 @@ export function loadExtensionConfig(): ExtensionSyncConfig {
         serverUrl: (parsed.serverUrl || "").replace(/\/+$/, ""),
         token: parsed.token || "",
         browserHistoryEnabled: Boolean(parsed.browserHistoryEnabled),
+        defaultProfile: parsed.defaultProfile || "",
       };
     }
   } catch {
     // Ignore
   }
-  return { serverUrl: "", token: "", browserHistoryEnabled: false };
+  return { serverUrl: "", token: "", browserHistoryEnabled: false, defaultProfile: "" };
 }
 
 export function saveExtensionConfig(cfg: ExtensionSyncConfig): void {
@@ -127,6 +128,7 @@ export function saveExtensionConfig(cfg: ExtensionSyncConfig): void {
         serverUrl: cfg.serverUrl.trim().replace(/\/+$/, ""),
         token: cfg.token.trim(),
         browserHistoryEnabled: Boolean(cfg.browserHistoryEnabled),
+        defaultProfile: (cfg.defaultProfile || "").trim(),
       })
     );
   } catch {

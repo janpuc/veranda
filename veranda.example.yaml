@@ -23,21 +23,44 @@ auth:
   #   nameHeader: "Remote-Name"
   #   groupsHeader: "Remote-Groups"
 
+# Supports 1, 2, or 10+ profiles with optional time-based default schedule rules
+profiles:
+  - id: chill
+    name: Chill
+  - id: work
+    name: Work
+    schedule:
+      days: ["mon", "tue", "wed", "thu", "fri"]
+      start: "08:30"
+      end: "17:30"
+
+# Global bangs available to all users (in addition to curated defaults like !g, !b, !gmap, !y, !yt, !gh, !w, !r)
+# bangs:
+#   - trigger: docs
+#     name: Go Docs
+#     urlTemplate: "https://pkg.go.dev/search?q={query}"
+
 discovery:
   kubernetes:
     enabled: false
     defaultKinds: ["httproute", "ingress"]
+    # Set syncCrd: true to auto-generate owned VerandaEntry CRDs for discovered resources
+    syncCrd: false
   docker:
     enabled: false
     host: "unix:///var/run/docker.sock"
   static:
     - id: router
       name: Router
-      url: https://192.168.1.1
-      group: Network
+      url: "${ROUTER_URL}"
+      category: Network
       icon: unifi
       dock: include
       weight: 10
+      profiles: ["chill", "work"]
+      profileRules:
+        work:
+          dock: exclude
 
 dock:
   maxPinned: 8
@@ -67,6 +90,10 @@ plugins: {}
   #   provider: karakeep # or linkding
   #   url: "https://keep.example.com"
   #   apiKey: "${BOOKMARKS_API_KEY}"
+  # notes:
+  #   provider: karakeep # or memos (notes button only appears when enabled)
+  #   url: "https://keep.example.com"
+  #   apiKey: "${NOTES_API_KEY}"
   # actions:
   #   provider: home-assistant
   #   url: "https://ha.example.com"
@@ -76,6 +103,8 @@ plugins: {}
   #   baseUrl: "http://agentgateway/v1"
   #   apiKey: "${LLM_API_KEY}"
   #   model: "local/qwen3-1.7b"
+  #   # Optional SearXNG JSON endpoint for grounded web answers (auto-derived if server.searchUrl is SearXNG)
+  #   searchUrl: "http://searxng:8080/search?q={query}&format=json"
   # customCommands:
   #   - trigger: "!clip"
   #     name: "Clip Note"

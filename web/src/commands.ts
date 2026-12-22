@@ -11,7 +11,23 @@ export interface ParsedBang {
   targetUrl: string;
 }
 
-// Recognizes explicit http(s):// URLs, localhost, LAN IPv4 addresses, and bare domains (e.g. github.com/org)
+export function findBangByTrigger(trigger: string, bangs: BangItem[]): BangItem | undefined {
+  const t = trigger.replace(/^!/, "").trim().toLowerCase();
+  if (!t) return undefined;
+  return bangs.find(
+    (b) => b.trigger.toLowerCase() === t || (b.aliases || []).some((al) => al.toLowerCase() === t)
+  );
+}
+
+// Extracts "!bang <rest>" even when pasted or typed rapidly without stopping on the space
+export function extractLeadingBang(raw: string, bangs: BangItem[]): { bang: BangItem; rest: string } | null {
+  const m = raw.match(/^!([a-z0-9_-]+)\s+(.*)$/i);
+  if (!m) return null;
+  const found = findBangByTrigger(m[1], bangs);
+  if (!found) return null;
+  return { bang: found, rest: m[2] };
+}
+
 export function parseDirectURL(input: string): DirectURL | null {
   const s = input.trim();
   if (!s || /\s/.test(s) || s.startsWith("!") || s.startsWith("?") || s.startsWith(">")) {
@@ -25,7 +41,6 @@ export function parseDirectURL(input: string): DirectURL | null {
       return null;
     }
   }
-  // localhost[:port][/path] or IPv4[:port][/path]
   if (/^(localhost|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?(\/.*)?$/i.test(s)) {
     try {
       const u = new URL("http://" + s);
@@ -34,7 +49,6 @@ export function parseDirectURL(input: string): DirectURL | null {
       return null;
     }
   }
-  // Bare domain like github.com, news.ycombinator.com/newest, pve.local:8006
   if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+(?::\d{1,5})?(\/.*)?$/i.test(s)) {
     const hostPart = s.split("/")[0].split(":")[0];
     const tld = hostPart.split(".").pop() || "";
@@ -75,7 +89,7 @@ export function parseBang(input: string, bangs: BangItem[]): ParsedBang | null {
   if (!trigger) return null;
   const query = spaceIdx === -1 ? "" : trimmed.slice(spaceIdx + 1).trim();
 
-  const found = bangs.find((b) => b.trigger.toLowerCase() === trigger);
+  const found = findBangByTrigger(trigger, bangs);
   if (!found) return null;
 
   return { bang: found, query, targetUrl: buildBangURL(found, query) };
@@ -122,7 +136,7 @@ export function filterApps(query: string, apps: AppItem[]): Array<{ app: AppItem
       const base = Math.max(
         fuzzyScore(q, app.name) * 1.25,
         fuzzyScore(q, app.bang || "") * 1.15,
-        fuzzyScore(q, app.group) * 0.65,
+        fuzzyScore(q, app.category || "") * 0.65,
         fuzzyScore(q, app.description || "") * 0.75
       );
       const weightBonus = Math.max(0, 15 - app.weight / 20);

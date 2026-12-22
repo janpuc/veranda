@@ -1,10 +1,13 @@
-import { recordVisitRemote } from "./api";
+import { recordVisitRemote, resolveApiUrl } from "./api";
 import { isExtensionContext, loadExtensionConfig } from "./storage";
-import type { HistoryEntry } from "./types";
+import type { AppItem, HistoryEntry } from "./types";
 
 const LOCAL_HISTORY_KEY = "veranda.history.v2";
 
 declare const chrome: {
+  runtime?: {
+    getURL: (path: string) => string;
+  };
   permissions?: {
     contains: (perms: { permissions: string[] }) => Promise<boolean>;
     request: (perms: { permissions: string[] }) => Promise<boolean>;
@@ -16,6 +19,66 @@ declare const chrome: {
     search: (query: string) => Promise<Array<{ url?: string; title?: string }>>;
   };
 } | undefined;
+
+export function canonicalUrl(raw: string): string {
+  try {
+    const u = new URL(raw);
+    const p = u.pathname.replace(/\/+$/, "");
+    return `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}${p}`;
+  } catch {
+    return raw.trim().replace(/\/+$/, "").toLowerCase();
+  }
+}
+
+export function hostOfUrl(raw: string): string {
+  try {
+    return new URL(raw).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+// Filters out noisy search-engine result pages from browser history suggestions
+export function isSearchResultUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw);
+    const host = u.hostname.toLowerCase();
+    const path = u.pathname.toLowerCase();
+    const hasQ = u.searchParams.has("q") || u.searchParams.has("query");
+    if (!hasQ) return false;
+    if (path === "/search" || path === "/search/" || path === "/go") return true;
+    if (host.includes("duckduckgo.com") && path === "/") return true;
+    if (host.startsWith("search.")) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+// Resolves a fast favicon URL for any history, bookmark, or bang destination
+export function faviconUrlFor(rawUrl: string, apps: AppItem[]): string {
+  const canon = canonicalUrl(rawUrl);
+  const host = hostOfUrl(rawUrl);
+  if (host) {
+    const matched = apps.find((a) => canonicalUrl(a.url) === canon || hostOfUrl(a.url) === host);
+    if (matched?.iconUrl) return matched.iconUrl;
+  }
+
+  // Chromium Manifest V3 zero-network local favicon API
+  if (
+    window.location.protocol === "chrome-extension:" &&
+    typeof chrome !== "undefined" &&
+    chrome?.runtime?.getURL &&
+    /^https?:\/\//i.test(rawUrl)
+  ) {
+    return chrome.runtime.getURL(`/_favicon/?pageUrl=${encodeURIComponent(rawUrl)}&size=32`);
+  }
+
+  if (host) {
+    return resolveApiUrl(`/api/favicon?host=${encodeURIComponent(host)}`);
+  }
+  return "";
+}
 
 export function loadLocalHistory(): HistoryEntry[] {
   try {
@@ -40,13 +103,14 @@ export function mergeHistory(local: HistoryEntry[], remote: HistoryEntry[]): His
   const byUrl = new Map<string, HistoryEntry>();
   for (const item of [...remote, ...local]) {
     if (!item.url) continue;
-    const prev = byUrl.get(item.url);
+    const key = canonicalUrl(item.url);
+    const prev = byUrl.get(key);
     if (!prev) {
-      byUrl.set(item.url, { ...item });
+      byUrl.set(key, { ...item });
       continue;
     }
     const newer = (item.lastVisitedAt || "") > (prev.lastVisitedAt || "") ? item.lastVisitedAt : prev.lastVisitedAt;
-    byUrl.set(item.url, {
+    byUrl.set(key, {
       url: item.url,
       appId: item.appId || prev.appId,
       title: item.title || prev.title,
@@ -73,7 +137,8 @@ export function recordVisit(
   }
   const now = new Date().toISOString();
   const title = (input.title || host || input.url).trim();
-  const prev = current.find((e) => e.url === input.url);
+  const key = canonicalUrl(input.url);
+  const prev = current.find((e) => canonicalUrl(e.url) === key);
   const entry: HistoryEntry = {
     url: input.url,
     appId: input.appId || prev?.appId,
@@ -83,7 +148,7 @@ export function recordVisit(
     visitCount: (prev?.visitCount || 0) + 1,
     lastVisitedAt: now,
   };
-  const next = [entry, ...current.filter((e) => e.url !== input.url)].slice(0, 200);
+  const next = [entry, ...current.filter((e) => canonicalUrl(e.url) !== key)].slice(0, 200);
   saveLocalHistory(next);
   recordVisitRemote(entry);
   return next;
@@ -115,14 +180,13 @@ export async function searchBrowserHistory(query: string): Promise<HistoryEntry[
 
   try {
     if (chrome?.history) {
-      const items = await chrome.history.search({ text: query, maxResults: 6, startTime: 0 });
+      const items = await chrome.history.search({ text: query, maxResults: 12, startTime: 0 });
       for (const it of items) {
-        if (!it.url || !/^https?:\/\//i.test(it.url) || seen.has(it.url)) continue;
-        seen.add(it.url);
-        let host = "";
-        try {
-          host = new URL(it.url).hostname;
-        } catch {}
+        if (!it.url || !/^https?:\/\//i.test(it.url) || isSearchResultUrl(it.url)) continue;
+        const key = canonicalUrl(it.url);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const host = hostOfUrl(it.url);
         results.push({
           url: it.url,
           title: it.title || host || it.url,
@@ -130,17 +194,17 @@ export async function searchBrowserHistory(query: string): Promise<HistoryEntry[
           visitCount: it.visitCount || 1,
           lastVisitedAt: it.lastVisitTime ? new Date(it.lastVisitTime).toISOString() : new Date().toISOString(),
         });
+        if (results.length >= 6) break;
       }
     }
     if (chrome?.bookmarks) {
       const bms = await chrome.bookmarks.search(query);
-      for (const bm of bms.slice(0, 4)) {
-        if (!bm.url || !/^https?:\/\//i.test(bm.url) || seen.has(bm.url)) continue;
-        seen.add(bm.url);
-        let host = "";
-        try {
-          host = new URL(bm.url).hostname;
-        } catch {}
+      for (const bm of bms.slice(0, 6)) {
+        if (!bm.url || !/^https?:\/\//i.test(bm.url) || isSearchResultUrl(bm.url)) continue;
+        const key = canonicalUrl(bm.url);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const host = hostOfUrl(bm.url);
         results.push({
           url: bm.url,
           title: bm.title || host || bm.url,

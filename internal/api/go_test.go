@@ -156,6 +156,10 @@ func TestGoRedirectsAndAuthRules(t *testing.T) {
 		{"!g kubernetes gateway api", "https://www.google.com/search?q=kubernetes+gateway+api"},
 		{"!b weather", "https://www.bing.com/search?q=weather"},
 		{"!gmap coffee", "https://www.google.com/maps/search/coffee"},
+		{"!gm coffee", "https://www.google.com/maps/search/coffee"},
+		{"!y veranda demo", "https://www.youtube.com/results?search_query=veranda+demo"},
+		{"!yt veranda demo", "https://www.youtube.com/results?search_query=veranda+demo"},
+		{"!wiki golang", "https://en.wikipedia.org/w/index.php?search=golang"},
 		{"!gh veranda", "https://github.com/search?q=veranda"},
 	}
 	for _, tc := range publicCases {

@@ -10,16 +10,20 @@ import (
 	"strings"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/janpuc/veranda/internal/model"
 )
 
 var envVarRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}`)
 
 type Config struct {
-	Server    ServerConfig    `yaml:"server"`
-	Auth      AuthConfig      `yaml:"auth"`
-	Discovery DiscoveryConfig `yaml:"discovery"`
-	Dock      DockConfig      `yaml:"dock"`
-	Plugins   PluginsConfig   `yaml:"plugins"`
+	Server    ServerConfig       `yaml:"server"`
+	Auth      AuthConfig         `yaml:"auth"`
+	Profiles  []model.Profile    `yaml:"profiles,omitempty"`
+	Bangs     []model.CustomBang `yaml:"bangs,omitempty"`
+	Discovery DiscoveryConfig    `yaml:"discovery"`
+	Dock      DockConfig         `yaml:"dock"`
+	Plugins   PluginsConfig      `yaml:"plugins"`
 }
 
 type ServerConfig struct {
@@ -65,6 +69,7 @@ type DiscoveryConfig struct {
 type K8sDiscoveryConfig struct {
 	Enabled      *bool    `yaml:"enabled,omitempty"`
 	DefaultKinds []string `yaml:"defaultKinds,omitempty"`
+	SyncCRD      bool     `yaml:"syncCrd,omitempty"` // optionally mirror discovered routes into VerandaEntry CRs
 	Kubeconfig   string   `yaml:"kubeconfig,omitempty"`
 }
 
@@ -75,18 +80,20 @@ type DockerDiscoveryConfig struct {
 }
 
 type StaticAppConfig struct {
-	ID          string   `yaml:"id"`
-	Name        string   `yaml:"name"`
-	Group       string   `yaml:"group"`
-	Description string   `yaml:"description"`
-	URL         string   `yaml:"url"`
-	Icon        string   `yaml:"icon"`
-	Bang        string   `yaml:"bang"`
-	Dock        string   `yaml:"dock"`   // "include" | "exclude" | "auto"
-	Search      string   `yaml:"search"` // "include" | "exclude"
-	Weight      *int     `yaml:"weight"`
-	Modes       []string `yaml:"modes"`
-	StatusKey   string   `yaml:"statusKey"`
+	ID           string                       `yaml:"id"`
+	Name         string                       `yaml:"name"`
+	Category     string                       `yaml:"category"`
+	Group        string                       `yaml:"group"` // alias for category
+	Description  string                       `yaml:"description"`
+	URL          string                       `yaml:"url"`
+	Icon         string                       `yaml:"icon"`
+	Bang         string                       `yaml:"bang"`
+	Dock         string                       `yaml:"dock"`   // "include" | "exclude" | "auto"
+	Search       string                       `yaml:"search"` // "include" | "exclude"
+	Weight       *int                         `yaml:"weight"`
+	Profiles     []string                     `yaml:"profiles,omitempty"`
+	ProfileRules map[string]model.ProfileRule `yaml:"profileRules,omitempty"`
+	StatusKey    string                       `yaml:"statusKey"`
 }
 
 type DockConfig struct {
@@ -94,14 +101,13 @@ type DockConfig struct {
 	RecentCount int `yaml:"recentCount"`
 }
 
-// PluginsConfig holds curated opt-in plugins and declarative custom plugins.
-// Any pointer field left nil is never loaded and allocates zero goroutines.
 type PluginsConfig struct {
 	Weather        *WeatherPluginConfig    `yaml:"weather,omitempty"`
 	Status         *StatusPluginConfig     `yaml:"status,omitempty"`
 	Media          *MediaPluginConfig      `yaml:"media,omitempty"`
 	Wallpapers     *WallpapersPluginConfig `yaml:"wallpapers,omitempty"`
 	Bookmarks      *BookmarksPluginConfig  `yaml:"bookmarks,omitempty"`
+	Notes          *NotesPluginConfig      `yaml:"notes,omitempty"`
 	Actions        *ActionsPluginConfig    `yaml:"actions,omitempty"`
 	AI             *AIPluginConfig         `yaml:"ai,omitempty"`
 	CustomCommands []CustomCommandConfig   `yaml:"customCommands,omitempty"`
@@ -121,14 +127,14 @@ type WeatherPluginConfig struct {
 type StatusPluginConfig struct {
 	Provider string `yaml:"provider"` // "gatus" | "uptime-kuma"
 	URL      string `yaml:"url"`
-	Slug     string `yaml:"slug,omitempty"` // uptime-kuma status page slug
+	Slug     string `yaml:"slug,omitempty"`
 }
 
 type MediaPluginConfig struct {
 	Provider string   `yaml:"provider"` // "home-assistant" | "plex" | "jellyfin"
 	URL      string   `yaml:"url"`
 	Token    string   `yaml:"token"`
-	Entities []string `yaml:"entities,omitempty"` // home-assistant media_player.*
+	Entities []string `yaml:"entities,omitempty"`
 }
 
 type WallpapersPluginConfig struct {
@@ -145,6 +151,12 @@ type BookmarksPluginConfig struct {
 	APIKey   string `yaml:"apiKey"`
 }
 
+type NotesPluginConfig struct {
+	Provider string `yaml:"provider"` // "karakeep" | "memos"
+	URL      string `yaml:"url"`
+	APIKey   string `yaml:"apiKey"`
+}
+
 type ActionsPluginConfig struct {
 	Provider string   `yaml:"provider"` // "home-assistant"
 	URL      string   `yaml:"url"`
@@ -153,18 +165,19 @@ type ActionsPluginConfig struct {
 }
 
 type AIPluginConfig struct {
-	Provider string `yaml:"provider"` // "openai"
-	BaseURL  string `yaml:"baseUrl"`
-	APIKey   string `yaml:"apiKey,omitempty"`
-	Model    string `yaml:"model"`
+	Provider  string `yaml:"provider"` // "openai"
+	BaseURL   string `yaml:"baseUrl"`
+	APIKey    string `yaml:"apiKey,omitempty"`
+	Model     string `yaml:"model"`
+	SearchURL string `yaml:"searchUrl,omitempty"` // SearXNG JSON search URL (e.g. http://searxng:8080/search?q={query}&format=json)
 }
 
 type CustomCommandConfig struct {
 	ID          string            `yaml:"id,omitempty"`
-	Trigger     string            `yaml:"trigger"` // e.g. "!clip" or ">backup"
+	Trigger     string            `yaml:"trigger"`
 	Name        string            `yaml:"name"`
 	Placeholder string            `yaml:"placeholder,omitempty"`
-	Method      string            `yaml:"method,omitempty"` // default POST
+	Method      string            `yaml:"method,omitempty"`
 	URL         string            `yaml:"url"`
 	Headers     map[string]string `yaml:"headers,omitempty"`
 	Body        string            `yaml:"body,omitempty"`
@@ -174,12 +187,12 @@ type CustomCommandConfig struct {
 type CustomAmbientConfig struct {
 	ID       string            `yaml:"id,omitempty"`
 	Name     string            `yaml:"name"`
-	Interval string            `yaml:"interval,omitempty"` // default 5m
+	Interval string            `yaml:"interval,omitempty"`
 	URL      string            `yaml:"url"`
 	Headers  map[string]string `yaml:"headers,omitempty"`
-	ShowWhen string            `yaml:"showWhen,omitempty"` // Go template returning "true" or non-empty
-	Template string            `yaml:"template"`           // Go template rendering pill text
-	Tone     string            `yaml:"tone,omitempty"`     // "neutral" | "warn"
+	ShowWhen string            `yaml:"showWhen,omitempty"`
+	Template string            `yaml:"template"`
+	Tone     string            `yaml:"tone,omitempty"`
 }
 
 func Default() *Config {
@@ -201,6 +214,10 @@ func Default() *Config {
 				NameHeader:   "Remote-Name",
 				GroupsHeader: "Remote-Groups",
 			},
+		},
+		Profiles: []model.Profile{
+			{ID: "chill", Name: "Chill"},
+			{ID: "work", Name: "Work"},
 		},
 		Dock: DockConfig{
 			MaxPinned:   8,
@@ -297,6 +314,19 @@ func normalizeAndValidate(cfg *Config) error {
 	}
 	if cfg.Dock.RecentCount < 0 {
 		cfg.Dock.RecentCount = 3
+	}
+
+	if len(cfg.Profiles) == 0 {
+		cfg.Profiles = []model.Profile{{ID: "default", Name: "Default"}}
+	}
+	for i := range cfg.Profiles {
+		cfg.Profiles[i].ID = strings.ToLower(strings.TrimSpace(cfg.Profiles[i].ID))
+		if cfg.Profiles[i].ID == "" {
+			cfg.Profiles[i].ID = fmt.Sprintf("profile-%d", i+1)
+		}
+		if strings.TrimSpace(cfg.Profiles[i].Name) == "" {
+			cfg.Profiles[i].Name = strings.ToUpper(cfg.Profiles[i].ID[:1]) + cfg.Profiles[i].ID[1:]
+		}
 	}
 
 	cfg.Auth.Mode = strings.ToLower(strings.TrimSpace(cfg.Auth.Mode))

@@ -1,6 +1,6 @@
 const SHELL_CACHE = "veranda-shell-__BUILD_HASH__";
-const MEDIA_CACHE = "veranda-media-v3";
-const STATE_CACHE = "veranda-state-v2";
+const MEDIA_CACHE = "veranda-media-v4";
+const STATE_CACHE = "veranda-state-v3";
 
 const PRECACHE_URLS = [
   "./",
@@ -60,7 +60,11 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  if (url.pathname.startsWith("/api/icons/") || url.pathname.startsWith("/api/wallpapers/")) {
+  if (
+    url.pathname.startsWith("/api/icons/") ||
+    url.pathname.startsWith("/api/wallpapers/") ||
+    url.pathname === "/api/favicon"
+  ) {
     event.respondWith(cacheFirst(req, MEDIA_CACHE));
     return;
   }

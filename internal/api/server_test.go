@@ -99,12 +99,22 @@ func TestStateETagPrefsAndHistory(t *testing.T) {
 		t.Fatalf("expected 304 with matching ETag, got %d", rec304.Code)
 	}
 
-	// Prefs save with appOverrides
-	prefsBody := []byte(`{"mode":"work","wallpaperId":"misty-pines","clockStyle":"editorial","clockDepth":true,"appOverrides":{"demo/plex":{"dock":"exclude","weight":99}}}`)
+	// Prefs save with appOverrides and profile
+	prefsBody := []byte(`{"profile":"work","wallpaperId":"misty-pines","clockStyle":"editorial","clockDepth":true,"appOverrides":{"demo/plex":{"dock":"exclude","weight":99,"category":"Video"}}}`)
 	reqPrefs := httptest.NewRequest(http.MethodPut, "/api/prefs", bytes.NewReader(prefsBody))
 	recPrefs := httptest.NewRecorder()
 	h.ServeHTTP(recPrefs, reqPrefs)
 	if recPrefs.Code != http.StatusOK {
 		t.Fatalf("expected 200 prefs save, got %d: %s", recPrefs.Code, recPrefs.Body.String())
+	}
+
+	// Notes plugin disabled by default
+	if state.Config.NotesEnabled {
+		t.Fatalf("expected notesEnabled false when no notes plugin configured")
+	}
+	recNotes := httptest.NewRecorder()
+	h.ServeHTTP(recNotes, httptest.NewRequest(http.MethodPost, "/api/notes", bytes.NewReader([]byte(`{"text":"hello"}`))))
+	if recNotes.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 on POST /api/notes when notes plugin disabled, got %d", recNotes.Code)
 	}
 }

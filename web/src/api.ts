@@ -1,5 +1,5 @@
 import { getCachedETag, isExtensionContext, loadExtensionConfig, setCachedETag } from "./storage";
-import type { APITokenItem, BookmarkItem, HistoryEntry, Prefs, Tone, VerandaState } from "./types";
+import type { AISource, APITokenItem, BookmarkItem, HistoryEntry, NoteItem, Prefs, Tone, VerandaState } from "./types";
 
 export interface StateFetchResult {
   status: "ok" | "not_modified" | "unauthorized" | "offline" | "unconfigured";
@@ -8,7 +8,15 @@ export interface StateFetchResult {
 }
 
 export function resolveApiUrl(path: string): string {
-  if (path.startsWith("http://") || path.startsWith("https://") || path.startsWith("blob:") || path.startsWith("./")) {
+  if (
+    path.startsWith("http://") ||
+    path.startsWith("https://") ||
+    path.startsWith("blob:") ||
+    path.startsWith("./") ||
+    path.startsWith("chrome-extension://") ||
+    path.startsWith("moz-extension://") ||
+    path.startsWith("data:")
+  ) {
     return path;
   }
   if (isExtensionContext()) {
@@ -90,12 +98,17 @@ export async function pushPrefs(prefs: Prefs): Promise<Prefs | null> {
 export function recordVisitRemote(entry: HistoryEntry): void {
   const url = resolveApiUrl("/api/history");
   if (!url) return;
+  const payload = JSON.stringify(entry);
   try {
+    if (!isExtensionContext() && typeof navigator !== "undefined" && navigator.sendBeacon) {
+      const blob = new Blob([payload], { type: "application/json" });
+      if (navigator.sendBeacon(url, blob)) return;
+    }
     void fetch(url, {
       method: "POST",
       headers: authHeaders({ "Content-Type": "application/json" }),
       credentials: isExtensionContext() ? "omit" : "same-origin",
-      body: JSON.stringify(entry),
+      body: payload,
       keepalive: true,
     }).catch(() => {});
   } catch {}
@@ -104,6 +117,7 @@ export function recordVisitRemote(entry: HistoryEntry): void {
 export async function streamAIAsk(
   query: string,
   onDelta: (chunk: string) => void,
+  onSources?: (sources: AISource[]) => void,
   signal?: AbortSignal
 ): Promise<void> {
   const url = resolveApiUrl("/api/ai/ask");
@@ -137,10 +151,44 @@ export async function streamAIAsk(
       const payload = line.slice(5).trim();
       if (!payload || payload === "[DONE]") return;
       try {
-        const parsed = JSON.parse(payload) as { delta?: string };
+        const parsed = JSON.parse(payload) as { delta?: string; sources?: AISource[] };
+        if (parsed.sources && onSources) onSources(parsed.sources);
         if (parsed.delta) onDelta(parsed.delta);
       } catch {}
     }
+  }
+}
+
+export async function listNotes(): Promise<NoteItem[]> {
+  const url = resolveApiUrl("/api/notes");
+  if (!url) return [];
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: authHeaders(),
+      credentials: isExtensionContext() ? "omit" : "same-origin",
+    });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { notes?: NoteItem[] };
+    return data.notes || [];
+  } catch {
+    return [];
+  }
+}
+
+export async function createNote(text: string): Promise<boolean> {
+  const url = resolveApiUrl("/api/notes");
+  if (!url) return false;
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      credentials: isExtensionContext() ? "omit" : "same-origin",
+      body: JSON.stringify({ text }),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 

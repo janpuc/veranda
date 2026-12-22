@@ -18,6 +18,13 @@ rules:
   - apiGroups: [""]
     resources: ["services"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: ["getveranda.dev"]
+    resources: ["verandaentries"]
+    verbs: ["get", "list", "watch"]
+  # Optional: grant "get" on secrets only if using secretRef or *From fields in VerandaEntry
+  # - apiGroups: [""]
+  #   resources: ["secrets"]
+  #   verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

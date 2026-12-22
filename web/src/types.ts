@@ -1,14 +1,32 @@
-export type Mode = "chill" | "work";
 export type Tone = "dark" | "light";
 export type ToneOverride = "auto" | "dark" | "light";
 export type ClockStyle = "oswald" | "editorial" | "minimal";
 export type DockPolicy = "include" | "exclude" | "auto";
 export type SearchPolicy = "include" | "exclude";
 
+export interface ProfileSchedule {
+  days?: string[];
+  start?: string;
+  end?: string;
+}
+
+export interface Profile {
+  id: string;
+  name: string;
+  schedule?: ProfileSchedule;
+}
+
+export interface ProfileRule {
+  hidden?: boolean;
+  dock?: DockPolicy;
+  search?: SearchPolicy;
+  weight?: number;
+}
+
 export interface AppItem {
   id: string;
   name: string;
-  group: string;
+  category: string;
   description?: string;
   url: string;
   iconUrl: string;
@@ -16,7 +34,8 @@ export interface AppItem {
   dock: DockPolicy;
   search: SearchPolicy;
   weight: number;
-  modes: Mode[];
+  profiles?: string[];
+  profileRules?: Record<string, ProfileRule>;
   status: "ok" | "degraded" | "down" | "unknown";
   source: string;
 }
@@ -26,17 +45,20 @@ export interface AppOverride {
   search?: SearchPolicy;
   weight?: number;
   name?: string;
+  category?: string;
   icon?: string;
   bang?: string;
-  modes?: Mode[];
+  profiles?: string[];
 }
 
 export interface BangItem {
   trigger: string;
+  aliases?: string[];
   name: string;
   urlTemplate: string;
   iconUrl?: string;
-  source: "builtin" | "app" | "custom" | "plugin";
+  appId?: string;
+  source: "builtin" | "app" | "custom" | "config";
 }
 
 export interface CustomBang {
@@ -53,12 +75,35 @@ export interface CommandMeta {
   toast?: string;
 }
 
+export interface HourlyWeather {
+  time: string;
+  tempC: number;
+  icon: string;
+  precipProb: number;
+}
+
+export interface DailyWeather {
+  date: string;
+  day: string;
+  minC: number;
+  maxC: number;
+  icon: string;
+  precipProb: number;
+}
+
 export interface WeatherInfo {
   tempC: number;
   feelsLikeC: number;
   condition: string;
   icon: string;
   location?: string;
+  humidity?: number;
+  windKmh?: number;
+  precipProb?: number;
+  sunrise?: string;
+  sunset?: string;
+  hourly?: HourlyWeather[];
+  daily?: DailyWeather[];
   updatedAt: string;
 }
 
@@ -91,7 +136,20 @@ export interface WallpaperItem {
   focalMobile: string;
   tone: Tone;
   themeColor: string;
-  clockTop?: number;
+  anchorY?: number;
+  clockHeight?: number;
+}
+
+export interface NoteItem {
+  id: string;
+  text: string;
+  createdAt?: string;
+}
+
+export interface AISource {
+  title: string;
+  url: string;
+  host: string;
 }
 
 export interface HistoryEntry {
@@ -105,7 +163,7 @@ export interface HistoryEntry {
 }
 
 export interface Prefs {
-  mode: Mode;
+  profile: string;
   wallpaperId: string;
   toneOverride: ToneOverride;
   autoNightDim: boolean;
@@ -120,7 +178,6 @@ export interface Prefs {
   dockRecentCount: number;
   appOverrides: Record<string, AppOverride>;
   customBangs: CustomBang[];
-  scratchpad: string;
   updatedAt: string;
 }
 
@@ -136,6 +193,8 @@ export interface StateConfig {
   authMode: "none" | "forward_auth" | "oidc";
   aiEnabled: boolean;
   bookmarksEnabled: boolean;
+  notesEnabled: boolean;
+  notesProvider?: string;
   actionsEnabled: boolean;
   dockMaxPinned: number;
   dockRecentCount: number;
@@ -148,6 +207,7 @@ export interface VerandaState {
   generatedAt: string;
   user: StateUser;
   config: StateConfig;
+  profiles: Profile[];
   apps: AppItem[];
   bangs: BangItem[];
   commands: CommandMeta[];
@@ -172,6 +232,7 @@ export interface ExtensionSyncConfig {
   serverUrl: string;
   token: string;
   browserHistoryEnabled?: boolean;
+  defaultProfile?: string; // "" or "auto" = schedule/synced, otherwise profile ID
 }
 
 export interface BookmarkItem {

@@ -29,23 +29,23 @@ func TestStoreLifecycle(t *testing.T) {
 	t2 := t1.Add(10 * time.Second)
 
 	p2 := DefaultPrefs()
-	p2.Mode = "work"
-	p2.Scratchpad = "newer note"
+	p2.Profile = "work"
+	p2.WallpaperID = "misty-pines"
 	p2.UpdatedAt = t2.Format(time.RFC3339Nano)
 	saved, err := s.SavePrefs(ctx, "u1", p2)
-	if err != nil || saved.Mode != "work" {
+	if err != nil || saved.Profile != "work" {
 		t.Fatalf("save newer prefs failed: %+v, err=%v", saved, err)
 	}
 
 	p1 := DefaultPrefs()
-	p1.Mode = "chill"
-	p1.Scratchpad = "stale note"
+	p1.Profile = "chill"
+	p1.WallpaperID = "alpine-dusk"
 	p1.UpdatedAt = t1.Format(time.RFC3339Nano)
 	merged, err := s.SavePrefs(ctx, "u1", p1)
 	if err != nil {
 		t.Fatalf("save stale prefs err: %v", err)
 	}
-	if merged.Mode != "work" || merged.Scratchpad != "newer note" {
+	if merged.Profile != "work" || merged.WallpaperID != "misty-pines" {
 		t.Fatalf("expected newer prefs to win, got %+v", merged)
 	}
 

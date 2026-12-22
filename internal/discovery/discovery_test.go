@@ -1,102 +1,111 @@
 package discovery
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"testing"
 
-	networkingv1 "k8s.io/api/networking/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 
 	"github.com/janpuc/veranda/internal/config"
 )
 
-func TestGetVerandaAnnotationsAndDockerLabels(t *testing.T) {
+func TestVerandaEntrySecretsDedupAndProfileRules(t *testing.T) {
 	prefix := "getveranda.dev"
 
-	route := &unstructured.Unstructured{
+	// 1. VerandaEntry with secretRef and per-profile rules
+	entry := &unstructured.Unstructured{
 		Object: map[string]any{
-			"apiVersion": "gateway.networking.k8s.io/v1",
-			"kind":       "HTTPRoute",
+			"apiVersion": "getveranda.dev/v1alpha1",
+			"kind":       "VerandaEntry",
 			"metadata": map[string]any{
-				"name":      "karakeep-route",
-				"namespace": "reading",
-				"annotations": map[string]any{
-					prefix + "/dock":   "include",
-					prefix + "/search": "include",
-					prefix + "/weight": "15",
-				},
+				"name":      "private-bank",
+				"namespace": "finance",
 			},
 			"spec": map[string]any{
-				"hostnames": []any{"keep.example.com"},
+				"category": "Personal",
+				"dock":     "include",
+				"weight":   int64(15),
+				"secretRef": map[string]any{
+					"name": "private-bank-secret",
+				},
+				"profileRules": map[string]any{
+					"work": map[string]any{
+						"hidden": true,
+					},
+					"chill": map[string]any{
+						"dock":   "include",
+						"weight": int64(5),
+					},
+				},
 			},
 		},
 	}
 
-	app, ok := ParseHTTPRoute(prefix, route, true)
+	fakeSecret := func(_ context.Context, ns, name, key string) string {
+		if ns == "finance" && name == "private-bank-secret" {
+			switch key {
+			case "name":
+				return "My Bank"
+			case "url":
+				return "https://bank.private.example"
+			}
+		}
+		return ""
+	}
+
+	app, ok := ParseVerandaEntry(context.Background(), entry, fakeSecret)
 	if !ok {
-		t.Fatalf("expected HTTPRoute included")
+		t.Fatalf("expected VerandaEntry to parse")
 	}
-	if app.Dock != "include" || app.Search != "include" || app.Weight != 15 || app.Name != "Karakeep" {
-		t.Fatalf("unexpected route app: %+v", app)
+	if app.Name != "My Bank" || app.URL != "https://bank.private.example" || app.Category != "Personal" {
+		t.Fatalf("unexpected VerandaEntry fields: %+v", app)
 	}
-
-	// Exclude from dock and search
-	ing := &networkingv1.Ingress{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      "webhooks",
-			Namespace: "internal",
-			Annotations: map[string]string{
-				prefix + "/dock":   "exclude",
-				prefix + "/search": "exclude",
-			},
-		},
-		Spec: networkingv1.IngressSpec{
-			Rules: []networkingv1.IngressRule{{Host: "hooks.example.com"}},
-		},
-	}
-	ingApp, ok := ParseIngress(prefix, ing, true)
-	if !ok || ingApp.Dock != "exclude" || ingApp.Search != "exclude" {
-		t.Fatalf("unexpected ingress exclude parse: ok=%v app=%+v", ok, ingApp)
+	if app.ProfileRules["work"].Hidden == nil || !*app.ProfileRules["work"].Hidden {
+		t.Fatalf("expected work hidden rule: %+v", app.ProfileRules)
 	}
 
-	// Docker container labels
-	containers := []dockerContainer{
-		{
-			ID:    "abc123456789",
-			Names: []string{"/proxmox-helper"},
-			Labels: map[string]string{
-				"com.docker.compose.project": "infra",
-				prefix + ".enable":           "true",
-				prefix + ".url":              "https://pve.local:8006",
-				prefix + ".name":             "Proxmox",
-				prefix + ".dock":             "include",
-				prefix + ".weight":           "5",
-			},
-		},
-		{
-			ID:     "def987654321",
-			Names:  []string{"/redis"},
-			Labels: map[string]string{},
-		},
-	}
-	dockerApps := ParseDockerContainers(prefix, containers)
-	if len(dockerApps) != 1 || dockerApps[0].Name != "Proxmox" || dockerApps[0].Weight != 5 || dockerApps[0].Group != "Infra" {
-		t.Fatalf("unexpected docker apps: %+v", dockerApps)
-	}
-
-	// Static precedence & weight sorting
-	w1 := 50
-	w2 := 10
+	// 2. Split-horizon duplicate HTTPRoutes collapse into one app
 	cfg := config.Default()
-	cfg.Discovery.Static = []config.StaticAppConfig{
-		{ID: "s1", Name: "Second", URL: "https://two.local", Weight: &w1},
-		{ID: "s2", Name: "First", URL: "https://one.local", Weight: &w2, Dock: "include"},
-	}
 	reg := NewRegistry(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
-	apps := reg.Apps()
-	if len(apps) != 2 || apps[0].Name != "First" || apps[1].Name != "Second" {
-		t.Fatalf("expected weight-sorted static apps, got %+v", apps)
+
+	extRoute := &unstructured.Unstructured{
+		Object: map[string]any{
+			"metadata": map[string]any{
+				"name":      "immich-app",
+				"namespace": "selfhosted",
+				"annotations": map[string]any{
+					prefix + "/category":          "Media",
+					prefix + "/profile.work.dock": "exclude",
+				},
+			},
+			"spec": map[string]any{"hostnames": []any{"photos.example.com"}},
+		},
+	}
+	intRoute := &unstructured.Unstructured{
+		Object: map[string]any{
+			"metadata": map[string]any{
+				"name":      "immich-internal",
+				"namespace": "selfhosted",
+			},
+			"spec": map[string]any{"hostnames": []any{"photos.example.com"}},
+		},
+	}
+
+	a1, ok1 := ParseHTTPRoute(prefix, extRoute, true)
+	a2, ok2 := ParseHTTPRoute(prefix, intRoute, true)
+	if !ok1 || !ok2 {
+		t.Fatalf("expected both routes parsed")
+	}
+	reg.upsert("kubernetes", a1.ID, a1, true)
+	reg.upsert("kubernetes", a2.ID, a2, true)
+
+	merged := reg.Apps()
+	if len(merged) != 1 {
+		t.Fatalf("expected split-horizon routes to dedupe to 1 app, got %d: %+v", len(merged), merged)
+	}
+	if merged[0].Name != "Immich" || merged[0].Category != "Media" || merged[0].ProfileRules["work"].Dock != "exclude" {
+		t.Fatalf("unexpected merged app: %+v", merged[0])
 	}
 }

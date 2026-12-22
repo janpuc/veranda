@@ -73,6 +73,7 @@ func (s *Server) handleGo(w http.ResponseWriter, r *http.Request) {
 			if user != nil && b.Source == "app" {
 				_ = s.store.RecordVisit(r.Context(), user.ID, model.HistoryEntry{
 					URL:     target,
+					AppID:   b.AppID,
 					Title:   b.Name,
 					IconURL: b.IconURL,
 				})
@@ -224,13 +225,25 @@ func (s *Server) handleOpenSearch(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) bangsForUser(ctx context.Context, user *store.User) []model.Bang {
 	if user == nil {
-		return buildBangs(nil, nil)
+		return buildBangs(nil, s.cfg.Bangs, nil)
 	}
 	prefs, err := s.store.GetPrefs(ctx, user.ID)
 	if err != nil {
 		prefs = store.DefaultPrefs()
 	}
-	return buildBangs(s.resolvedApps(prefs), prefs.CustomBangs)
+	return buildBangs(s.resolvedApps(prefs), s.cfg.Bangs, prefs.CustomBangs)
+}
+
+func bangMatchesTrigger(b model.Bang, trig string) bool {
+	if b.Trigger == trig {
+		return true
+	}
+	for _, a := range b.Aliases {
+		if a == trig {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveBangURL(rawQuery string, bangs []model.Bang) (string, model.Bang, bool) {
@@ -251,7 +264,7 @@ func resolveBangURL(rawQuery string, bangs []model.Bang) (string, model.Bang, bo
 	}
 
 	for _, b := range bangs {
-		if b.Trigger != trigger {
+		if !bangMatchesTrigger(b, trigger) {
 			continue
 		}
 		if strings.Contains(b.URLTemplate, "{query}") {

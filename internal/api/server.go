@@ -30,6 +30,7 @@ type StateResponse struct {
 	GeneratedAt  string               `json:"generatedAt"`
 	User         StateUser            `json:"user"`
 	Config       StateConfig          `json:"config"`
+	Profiles     []model.Profile      `json:"profiles"`
 	Apps         []model.App          `json:"apps"`
 	Bangs        []model.Bang         `json:"bangs"`
 	Commands     []model.CommandMeta  `json:"commands"`
@@ -54,6 +55,8 @@ type StateConfig struct {
 	AuthMode         string `json:"authMode"`
 	AIEnabled        bool   `json:"aiEnabled"`
 	BookmarksEnabled bool   `json:"bookmarksEnabled"`
+	NotesEnabled     bool   `json:"notesEnabled"`
+	NotesProvider    string `json:"notesProvider,omitempty"`
 	ActionsEnabled   bool   `json:"actionsEnabled"`
 	DockMaxPinned    int    `json:"dockMaxPinned"`
 	DockRecentCount  int    `json:"dockRecentCount"`
@@ -133,21 +136,17 @@ func (s *Server) BumpRevision() {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 
-	// Operational endpoints
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 	mux.Handle("GET /metrics", promhttp.HandlerFor(s.registry, promhttp.HandlerOpts{}))
 
-	// Address-bar search engine and OpenSearch discovery (never blocks on OIDC)
 	mux.HandleFunc("GET /go", s.handleGo)
 	mux.HandleFunc("GET /go/suggest", s.handleGoSuggest)
 	mux.HandleFunc("GET /opensearch.xml", s.handleOpenSearch)
 
-	// Auth endpoints
 	mux.HandleFunc("GET /auth/login", s.auth.HandleLogin)
 	mux.HandleFunc("GET /auth/callback", s.auth.HandleCallback)
 	mux.HandleFunc("POST /auth/logout", s.auth.HandleLogout)
 
-	// Authenticated API
 	mux.Handle("GET /api/state.json", s.auth.RequireAuth(http.HandlerFunc(s.handleState)))
 	mux.Handle("PUT /api/prefs", s.auth.RequireAuth(http.HandlerFunc(s.handleSavePrefs)))
 	mux.Handle("POST /api/history", s.auth.RequireAuth(http.HandlerFunc(s.handleRecordVisit)))
@@ -159,14 +158,15 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("POST /api/ai/ask", s.auth.RequireAuth(http.HandlerFunc(s.handleAIAsk)))
 	mux.Handle("POST /api/actions/bookmarks/save", s.auth.RequireAuth(http.HandlerFunc(s.handleBookmarkSave)))
 	mux.Handle("GET /api/actions/bookmarks/search", s.auth.RequireAuth(http.HandlerFunc(s.handleBookmarkSearch)))
+	mux.Handle("GET /api/notes", s.auth.RequireAuth(http.HandlerFunc(s.handleListNotes)))
+	mux.Handle("POST /api/notes", s.auth.RequireAuth(http.HandlerFunc(s.handleCreateNote)))
 	mux.Handle("POST /api/actions/scene", s.auth.RequireAuth(http.HandlerFunc(s.handleTriggerScene)))
 	mux.Handle("POST /api/actions/command", s.auth.RequireAuth(http.HandlerFunc(s.handleCustomCommand)))
 
-	// Cached icon and wallpaper endpoints
 	mux.Handle("GET /api/icons/{id}", s.auth.RequireAuth(http.HandlerFunc(s.icons.HandleServe)))
+	mux.Handle("GET /api/favicon", s.auth.RequireAuth(http.HandlerFunc(s.icons.HandleFavicon)))
 	mux.Handle("GET /api/wallpapers/{provider}/{id}", s.auth.RequireAuth(http.HandlerFunc(s.plugins.HandleServeWallpaper)))
 
-	// Static PWA shell
 	mux.HandleFunc("GET /", s.handleStatic)
 
 	return s.withCORSAndHeaders(mux)
@@ -191,7 +191,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	apps := s.resolvedApps(prefs)
 	s.metrics.AppsDiscovered.Set(float64(len(apps)))
 
-	bangs := buildBangs(apps, prefs.CustomBangs)
+	bangs := buildBangs(apps, s.cfg.Bangs, prefs.CustomBangs)
 	walls := append(bundledWallpapers(), s.plugins.Wallpapers()...)
 
 	history, err := s.store.ListHistory(r.Context(), user.ID, 120)
@@ -200,7 +200,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 
 	state := StateResponse{
-		Version:     2,
+		Version:     3,
 		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
 		User: StateUser{
 			ID:            user.ID,
@@ -213,12 +213,15 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 			AuthMode:         s.cfg.Auth.Mode,
 			AIEnabled:        s.plugins.AIEnabled(),
 			BookmarksEnabled: s.plugins.BookmarksEnabled(),
+			NotesEnabled:     s.plugins.NotesEnabled(),
+			NotesProvider:    s.plugins.NotesProvider(),
 			ActionsEnabled:   s.plugins.ActionsEnabled(),
 			DockMaxPinned:    s.cfg.Dock.MaxPinned,
 			DockRecentCount:  s.cfg.Dock.RecentCount,
 			NightStartHour:   s.cfg.Server.NightStartHour,
 			NightEndHour:     s.cfg.Server.NightEndHour,
 		},
+		Profiles:     s.cfg.Profiles,
 		Apps:         apps,
 		Bangs:        bangs,
 		Commands:     s.plugins.Commands(),
@@ -254,6 +257,9 @@ func (s *Server) resolvedApps(prefs model.Prefs) []model.App {
 			if ov.Name != "" {
 				apps[i].Name = ov.Name
 			}
+			if ov.Category != "" {
+				apps[i].Category = ov.Category
+			}
 			if ov.Icon != "" {
 				apps[i].IconSpec = ov.Icon
 			}
@@ -269,8 +275,8 @@ func (s *Server) resolvedApps(prefs model.Prefs) []model.App {
 			if ov.Weight != nil {
 				apps[i].Weight = *ov.Weight
 			}
-			if len(ov.Modes) > 0 {
-				apps[i].Modes = ov.Modes
+			if len(ov.Profiles) > 0 {
+				apps[i].Profiles = ov.Profiles
 			}
 		}
 		apps[i].IconURL = s.icons.IconURL(apps[i].Name, apps[i].IconSpec, apps[i].URL)
@@ -362,6 +368,7 @@ func (s *Server) handleAIAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.metrics.AIAskRequests.Inc()
+	user := auth.UserFromContext(r.Context())
 	var req struct {
 		Query string `json:"query"`
 	}
@@ -369,7 +376,9 @@ func (s *Server) handleAIAsk(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "missing query")
 		return
 	}
-	if err := s.plugins.StreamAIAsk(r.Context(), strings.TrimSpace(req.Query), w); err != nil {
+	prefs, _ := s.store.GetPrefs(r.Context(), user.ID)
+	apps := s.resolvedApps(prefs)
+	if err := s.plugins.StreamAIAsk(r.Context(), strings.TrimSpace(req.Query), apps, w); err != nil {
 		s.logger.Warn("ai ask failed", "error", err)
 	}
 }
@@ -401,6 +410,38 @@ func (s *Server) handleBookmarkSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"bookmarks": items})
+}
+
+func (s *Server) handleListNotes(w http.ResponseWriter, r *http.Request) {
+	if !s.plugins.NotesEnabled() {
+		writeJSON(w, http.StatusOK, map[string]any{"notes": []model.NoteItem{}})
+		return
+	}
+	items, err := s.plugins.ListNotes(r.Context())
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"notes": items})
+}
+
+func (s *Server) handleCreateNote(w http.ResponseWriter, r *http.Request) {
+	if !s.plugins.NotesEnabled() {
+		writeError(w, http.StatusServiceUnavailable, "notes plugin not configured")
+		return
+	}
+	var req struct {
+		Text string `json:"text"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req); err != nil || strings.TrimSpace(req.Text) == "" {
+		writeError(w, http.StatusBadRequest, "missing text")
+		return
+	}
+	if err := s.plugins.CreateNote(r.Context(), req.Text); err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"status": "saved"})
 }
 
 func (s *Server) handleTriggerScene(w http.ResponseWriter, r *http.Request) {
@@ -496,20 +537,31 @@ func (s *Server) withCORSAndHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func buildBangs(apps []model.App, custom []model.CustomBang) []model.Bang {
+func buildBangs(apps []model.App, cfgBangs, custom []model.CustomBang) []model.Bang {
 	builtins := []model.Bang{
 		{Trigger: "g", Name: "Google", URLTemplate: "https://www.google.com/search?q={query}", Source: "builtin"},
 		{Trigger: "b", Name: "Bing", URLTemplate: "https://www.bing.com/search?q={query}", Source: "builtin"},
-		{Trigger: "gmap", Name: "Google Maps", URLTemplate: "https://www.google.com/maps/search/{query}", Source: "builtin"},
+		{Trigger: "gmap", Aliases: []string{"gm", "gmaps"}, Name: "Google Maps", URLTemplate: "https://www.google.com/maps/search/{query}", Source: "builtin"},
+		{Trigger: "yt", Aliases: []string{"y"}, Name: "YouTube", URLTemplate: "https://www.youtube.com/results?search_query={query}", Source: "builtin"},
 		{Trigger: "gh", Name: "GitHub", URLTemplate: "https://github.com/search?q={query}", Source: "builtin"},
-		{Trigger: "yt", Name: "YouTube", URLTemplate: "https://www.youtube.com/results?search_query={query}", Source: "builtin"},
-		{Trigger: "w", Name: "Wikipedia", URLTemplate: "https://en.wikipedia.org/w/index.php?search={query}", Source: "builtin"},
+		{Trigger: "w", Aliases: []string{"wiki"}, Name: "Wikipedia", URLTemplate: "https://en.wikipedia.org/w/index.php?search={query}", Source: "builtin"},
 		{Trigger: "m", Name: "Apple Maps", URLTemplate: "https://maps.apple.com/?q={query}", Source: "builtin"},
-		{Trigger: "r", Name: "Reddit", URLTemplate: "https://www.reddit.com/search/?q={query}", Source: "builtin"},
+		{Trigger: "r", Aliases: []string{"reddit"}, Name: "Reddit", URLTemplate: "https://www.reddit.com/search/?q={query}", Source: "builtin"},
+		{Trigger: "gi", Name: "Google Images", URLTemplate: "https://www.google.com/search?tbm=isch&q={query}", Source: "builtin"},
+		{Trigger: "tr", Name: "Google Translate", URLTemplate: "https://translate.google.com/?sl=auto&tl=en&text={query}", Source: "builtin"},
+		{Trigger: "ddg", Name: "DuckDuckGo", URLTemplate: "https://duckduckgo.com/?q={query}", Source: "builtin"},
+		{Trigger: "so", Name: "Stack Overflow", URLTemplate: "https://stackoverflow.com/search?q={query}", Source: "builtin"},
+		{Trigger: "mdn", Name: "MDN Web Docs", URLTemplate: "https://developer.mozilla.org/en-US/search?q={query}", Source: "builtin"},
+		{Trigger: "imdb", Name: "IMDb", URLTemplate: "https://www.imdb.com/find/?q={query}", Source: "builtin"},
+		{Trigger: "k8s", Name: "Kubernetes Docs", URLTemplate: "https://kubernetes.io/search/?q={query}", Source: "builtin"},
+		{Trigger: "arch", Name: "Arch Wiki", URLTemplate: "https://wiki.archlinux.org/index.php?search={query}", Source: "builtin"},
+		{Trigger: "npm", Name: "npm", URLTemplate: "https://www.npmjs.com/search?q={query}", Source: "builtin"},
+		{Trigger: "pypi", Name: "PyPI", URLTemplate: "https://pypi.org/search/?q={query}", Source: "builtin"},
+		{Trigger: "hub", Name: "Docker Hub", URLTemplate: "https://hub.docker.com/search?q={query}", Source: "builtin"},
 	}
 
-	byTrigger := make(map[string]model.Bang, len(builtins)+len(apps)+len(custom))
-	order := make([]string, 0, len(builtins)+len(apps)+len(custom))
+	byTrigger := make(map[string]model.Bang, len(builtins)+len(apps)+len(cfgBangs)+len(custom))
+	order := make([]string, 0, len(builtins)+len(apps)+len(cfgBangs)+len(custom))
 	add := func(b model.Bang) {
 		t := strings.ToLower(strings.TrimPrefix(strings.TrimSpace(b.Trigger), "!"))
 		if t == "" || strings.TrimSpace(b.URLTemplate) == "" {
@@ -532,17 +584,16 @@ func buildBangs(apps []model.App, custom []model.CustomBang) []model.Bang {
 				Name:        a.Name,
 				URLTemplate: a.URL,
 				IconURL:     a.IconURL,
+				AppID:       a.ID,
 				Source:      "app",
 			})
 		}
 	}
+	for _, cb := range cfgBangs {
+		add(model.Bang{Trigger: cb.Trigger, Name: cb.Name, URLTemplate: cb.URLTemplate, Source: "config"})
+	}
 	for _, cb := range custom {
-		add(model.Bang{
-			Trigger:     cb.Trigger,
-			Name:        cb.Name,
-			URLTemplate: cb.URLTemplate,
-			Source:      "custom",
-		})
+		add(model.Bang{Trigger: cb.Trigger, Name: cb.Name, URLTemplate: cb.URLTemplate, Source: "custom"})
 	}
 
 	out := make([]model.Bang, 0, len(order))
@@ -564,7 +615,8 @@ func bundledWallpapers() []model.Wallpaper {
 			FocalMobile:  "50% 50%",
 			Tone:         "dark",
 			ThemeColor:   "#101a28",
-			ClockTop:     15,
+			AnchorY:      0.48,
+			ClockHeight:  0.26,
 		},
 		{
 			ID:           "misty-pines",
@@ -576,7 +628,8 @@ func bundledWallpapers() []model.Wallpaper {
 			FocalMobile:  "50% 50%",
 			Tone:         "light",
 			ThemeColor:   "#c7d2cf",
-			ClockTop:     14,
+			AnchorY:      0.44,
+			ClockHeight:  0.26,
 		},
 		{
 			ID:           "morning-ridge",
@@ -588,7 +641,8 @@ func bundledWallpapers() []model.Wallpaper {
 			FocalMobile:  "50% 50%",
 			Tone:         "light",
 			ThemeColor:   "#d4dde4",
-			ClockTop:     17,
+			AnchorY:      0.48,
+			ClockHeight:  0.26,
 		},
 		{
 			ID:           "coastal-twilight",
@@ -600,7 +654,8 @@ func bundledWallpapers() []model.Wallpaper {
 			FocalMobile:  "50% 50%",
 			Tone:         "dark",
 			ThemeColor:   "#1c1a28",
-			ClockTop:     13,
+			AnchorY:      0.47,
+			ClockHeight:  0.26,
 		},
 		{
 			ID:           "golden-mesa",
@@ -612,7 +667,8 @@ func bundledWallpapers() []model.Wallpaper {
 			FocalMobile:  "50% 50%",
 			Tone:         "dark",
 			ThemeColor:   "#24191e",
-			ClockTop:     15,
+			AnchorY:      0.45,
+			ClockHeight:  0.26,
 		},
 	}
 }

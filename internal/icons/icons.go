@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"html"
+	"image/png"
 	"io"
 	"net/http"
 	"net/url"
@@ -197,6 +199,43 @@ func (c *Cache) HandleServe(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(svg))
 }
 
+func (c *Cache) HandleFavicon(w http.ResponseWriter, r *http.Request) {
+	host := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("host")))
+	if host == "" || strings.ContainsAny(host, "/\\@ ") {
+		http.NotFound(w, r)
+		return
+	}
+	key := cacheKey("favicon", host, "https://"+host)
+	if path, ct := c.findCachedFile(key); path != "" {
+		c.serveDiskFile(w, path, ct)
+		return
+	}
+
+	c.mu.Lock()
+	c.meta[key] = iconMeta{Name: host, IconSpec: "https://icons.duckduckgo.com/ip3/" + host + ".ico", AppURL: "https://" + host}
+	ch := c.ensureFetchLocked(key, host, "https://icons.duckduckgo.com/ip3/"+host+".ico", "https://"+host)
+	c.mu.Unlock()
+
+	if ch != nil {
+		select {
+		case <-ch:
+		case <-r.Context().Done():
+			return
+		case <-time.After(2 * time.Second):
+		}
+		if path, ct := c.findCachedFile(key); path != "" {
+			c.serveDiskFile(w, path, ct)
+			return
+		}
+	}
+
+	svg := renderMonogramSVG(host)
+	w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+	w.Header().Set("X-Veranda-Icon-Fallback", "1")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(svg))
+}
+
 func (c *Cache) serveDiskFile(w http.ResponseWriter, path, ct string) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -367,14 +406,21 @@ func (c *Cache) download(ctx context.Context, rawURL string) ([]byte, string, bo
 
 	trimmed := bytes.TrimSpace(data)
 	switch {
-	case bytes.HasPrefix(trimmed, []byte("<svg")) || (bytes.HasPrefix(trimmed, []byte("<?xml")) && bytes.Contains(trimmed, []byte("<svg"))):
+	case (bytes.HasPrefix(trimmed, []byte("<svg")) || (bytes.HasPrefix(trimmed, []byte("<?xml")) && bytes.Contains(trimmed, []byte("<svg")))) && bytes.Contains(trimmed, []byte("</svg>")):
 		return data, ".svg", true
 	case bytes.HasPrefix(data, []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}):
-		return data, ".png", true
-	case len(data) >= 12 && bytes.Equal(data[0:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")):
+		if _, err := png.DecodeConfig(bytes.NewReader(data)); err == nil {
+			return data, ".png", true
+		}
+		return nil, "", false
+	case len(data) >= 32 && bytes.Equal(data[0:4], []byte("RIFF")) && bytes.Equal(data[8:12], []byte("WEBP")):
 		return data, ".webp", true
-	case len(data) >= 4 && bytes.Equal(data[0:4], []byte{0x00, 0x00, 0x01, 0x00}):
-		return data, ".ico", true
+	case len(data) >= 64 && bytes.Equal(data[0:4], []byte{0x00, 0x00, 0x01, 0x00}):
+		count := binary.LittleEndian.Uint16(data[4:6])
+		if count > 0 && count < 64 {
+			return data, ".ico", true
+		}
+		return nil, "", false
 	default:
 		return nil, "", false
 	}

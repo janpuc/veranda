@@ -41,7 +41,7 @@ type APIToken struct {
 
 func DefaultPrefs() model.Prefs {
 	return model.Prefs{
-		Mode:            "chill",
+		Profile:         "",
 		WallpaperID:     "alpine-dusk",
 		ToneOverride:    "auto",
 		AutoNightDim:    true,
@@ -56,7 +56,6 @@ func DefaultPrefs() model.Prefs {
 		DockRecentCount: -1,
 		AppOverrides:    map[string]model.AppOverride{},
 		CustomBangs:     []model.CustomBang{},
-		Scratchpad:      "",
 		UpdatedAt:       time.Unix(0, 0).UTC().Format(time.RFC3339),
 	}
 }
@@ -224,9 +223,6 @@ func (s *Store) SavePrefs(ctx context.Context, userID string, incoming model.Pre
 }
 
 func normalizePrefs(p *model.Prefs) {
-	if p.Mode != "chill" && p.Mode != "work" {
-		p.Mode = "chill"
-	}
 	if p.WallpaperID == "" {
 		p.WallpaperID = "alpine-dusk"
 	}

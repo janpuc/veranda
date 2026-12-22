@@ -1,4 +1,9 @@
-import type { BangItem, Prefs, VerandaState, WallpaperItem } from "./types";
+import type { BangItem, Prefs, Profile, VerandaState, WallpaperItem } from "./types";
+
+export const DEFAULT_PROFILES: Profile[] = [
+  { id: "chill", name: "Chill" },
+  { id: "work", name: "Work" },
+];
 
 export const BUNDLED_WALLPAPERS: WallpaperItem[] = [
   {
@@ -11,7 +16,8 @@ export const BUNDLED_WALLPAPERS: WallpaperItem[] = [
     focalMobile: "50% 50%",
     tone: "dark",
     themeColor: "#101a28",
-    clockTop: 15,
+    anchorY: 0.48,
+    clockHeight: 0.26,
   },
   {
     id: "misty-pines",
@@ -23,7 +29,8 @@ export const BUNDLED_WALLPAPERS: WallpaperItem[] = [
     focalMobile: "50% 50%",
     tone: "light",
     themeColor: "#c7d2cf",
-    clockTop: 14,
+    anchorY: 0.44,
+    clockHeight: 0.26,
   },
   {
     id: "morning-ridge",
@@ -35,7 +42,8 @@ export const BUNDLED_WALLPAPERS: WallpaperItem[] = [
     focalMobile: "50% 50%",
     tone: "light",
     themeColor: "#d4dde4",
-    clockTop: 17,
+    anchorY: 0.48,
+    clockHeight: 0.26,
   },
   {
     id: "coastal-twilight",
@@ -47,7 +55,8 @@ export const BUNDLED_WALLPAPERS: WallpaperItem[] = [
     focalMobile: "50% 50%",
     tone: "dark",
     themeColor: "#1c1a28",
-    clockTop: 13,
+    anchorY: 0.47,
+    clockHeight: 0.26,
   },
   {
     id: "golden-mesa",
@@ -59,24 +68,36 @@ export const BUNDLED_WALLPAPERS: WallpaperItem[] = [
     focalMobile: "50% 50%",
     tone: "dark",
     themeColor: "#24191e",
-    clockTop: 15,
+    anchorY: 0.45,
+    clockHeight: 0.26,
   },
 ];
 
 export const BUILTIN_BANGS: BangItem[] = [
   { trigger: "g", name: "Google", urlTemplate: "https://www.google.com/search?q={query}", source: "builtin" },
   { trigger: "b", name: "Bing", urlTemplate: "https://www.bing.com/search?q={query}", source: "builtin" },
-  { trigger: "gmap", name: "Google Maps", urlTemplate: "https://www.google.com/maps/search/{query}", source: "builtin" },
+  { trigger: "gmap", aliases: ["gm", "gmaps"], name: "Google Maps", urlTemplate: "https://www.google.com/maps/search/{query}", source: "builtin" },
+  { trigger: "yt", aliases: ["y"], name: "YouTube", urlTemplate: "https://www.youtube.com/results?search_query={query}", source: "builtin" },
   { trigger: "gh", name: "GitHub", urlTemplate: "https://github.com/search?q={query}", source: "builtin" },
-  { trigger: "yt", name: "YouTube", urlTemplate: "https://www.youtube.com/results?search_query={query}", source: "builtin" },
-  { trigger: "w", name: "Wikipedia", urlTemplate: "https://en.wikipedia.org/w/index.php?search={query}", source: "builtin" },
+  { trigger: "w", aliases: ["wiki"], name: "Wikipedia", urlTemplate: "https://en.wikipedia.org/w/index.php?search={query}", source: "builtin" },
   { trigger: "m", name: "Apple Maps", urlTemplate: "https://maps.apple.com/?q={query}", source: "builtin" },
-  { trigger: "r", name: "Reddit", urlTemplate: "https://www.reddit.com/search/?q={query}", source: "builtin" },
+  { trigger: "r", aliases: ["reddit"], name: "Reddit", urlTemplate: "https://www.reddit.com/search/?q={query}", source: "builtin" },
+  { trigger: "gi", name: "Google Images", urlTemplate: "https://www.google.com/search?tbm=isch&q={query}", source: "builtin" },
+  { trigger: "tr", name: "Google Translate", urlTemplate: "https://translate.google.com/?sl=auto&tl=en&text={query}", source: "builtin" },
+  { trigger: "ddg", name: "DuckDuckGo", urlTemplate: "https://duckduckgo.com/?q={query}", source: "builtin" },
+  { trigger: "so", name: "Stack Overflow", urlTemplate: "https://stackoverflow.com/search?q={query}", source: "builtin" },
+  { trigger: "mdn", name: "MDN Web Docs", urlTemplate: "https://developer.mozilla.org/en-US/search?q={query}", source: "builtin" },
+  { trigger: "imdb", name: "IMDb", urlTemplate: "https://www.imdb.com/find/?q={query}", source: "builtin" },
+  { trigger: "k8s", name: "Kubernetes Docs", urlTemplate: "https://kubernetes.io/search/?q={query}", source: "builtin" },
+  { trigger: "arch", name: "Arch Wiki", urlTemplate: "https://wiki.archlinux.org/index.php?search={query}", source: "builtin" },
+  { trigger: "npm", name: "npm", urlTemplate: "https://www.npmjs.com/search?q={query}", source: "builtin" },
+  { trigger: "pypi", name: "PyPI", urlTemplate: "https://pypi.org/search/?q={query}", source: "builtin" },
+  { trigger: "hub", name: "Docker Hub", urlTemplate: "https://hub.docker.com/search?q={query}", source: "builtin" },
 ];
 
 export function defaultPrefs(): Prefs {
   return {
-    mode: "chill",
+    profile: "",
     wallpaperId: "alpine-dusk",
     toneOverride: "auto",
     autoNightDim: true,
@@ -91,14 +112,13 @@ export function defaultPrefs(): Prefs {
     dockRecentCount: -1,
     appOverrides: {},
     customBangs: [],
-    scratchpad: "",
     updatedAt: "1970-01-01T00:00:00Z",
   };
 }
 
 export function defaultState(): VerandaState {
   return {
-    version: 2,
+    version: 3,
     generatedAt: "",
     user: { id: "", name: "", authenticated: false },
     config: {
@@ -106,12 +126,14 @@ export function defaultState(): VerandaState {
       authMode: "none",
       aiEnabled: false,
       bookmarksEnabled: false,
+      notesEnabled: false,
       actionsEnabled: false,
       dockMaxPinned: 8,
       dockRecentCount: 3,
       nightStartHour: 22,
       nightEndHour: 6,
     },
+    profiles: DEFAULT_PROFILES,
     apps: [],
     bangs: BUILTIN_BANGS,
     commands: [],

@@ -15,15 +15,11 @@ import (
 )
 
 var reservedBangs = map[string]struct{}{
-	"g":    {},
-	"b":    {},
-	"gmap": {},
-	"gh":   {},
-	"yt":   {},
-	"w":    {},
-	"m":    {},
-	"r":    {},
-	"save": {},
+	"g": {}, "b": {}, "gmap": {}, "gm": {}, "gmaps": {},
+	"y": {}, "yt": {}, "gh": {}, "w": {}, "wiki": {},
+	"m": {}, "r": {}, "reddit": {}, "gi": {}, "tr": {},
+	"ddg": {}, "so": {}, "mdn": {}, "imdb": {}, "k8s": {},
+	"arch": {}, "npm": {}, "pypi": {}, "hub": {}, "save": {},
 }
 
 type Registry struct {
@@ -61,19 +57,38 @@ func (r *Registry) Start(ctx context.Context) error {
 	return nil
 }
 
+// Apps merges all discovery sources, deduplicates split-horizon routes sharing
+// the same canonical URL, sorts deterministically by weight, and assigns bangs.
 func (r *Registry) Apps() []model.App {
 	r.mu.RLock()
-	merged := make(map[string]model.App)
-	// Precedence: demo < kubernetes < docker < static (static config overrides discovered)
-	for _, src := range []string{"demo", "kubernetes", "docker", "static"} {
-		for id, app := range r.sources[src] {
-			merged[id] = app
+	// Precedence: demo < kubernetes < crd < docker < static
+	orderedSources := []string{"demo", "kubernetes", "crd", "docker", "static"}
+	byCanonical := make(map[string]model.App)
+	for _, src := range orderedSources {
+		// Deterministic iteration order within a source so merge results never jitter
+		ids := make([]string, 0, len(r.sources[src]))
+		for id := range r.sources[src] {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+
+		for _, id := range ids {
+			app := r.sources[src][id]
+			key := canonicalURL(app.URL)
+			if key == "" {
+				key = id
+			}
+			if prev, exists := byCanonical[key]; exists {
+				byCanonical[key] = mergeDuplicateApp(prev, app)
+			} else {
+				byCanonical[key] = app
+			}
 		}
 	}
 	r.mu.RUnlock()
 
-	out := make([]model.App, 0, len(merged))
-	for _, a := range merged {
+	out := make([]model.App, 0, len(byCanonical))
+	for _, a := range byCanonical {
 		out = append(out, a)
 	}
 
@@ -89,6 +104,74 @@ func (r *Registry) Apps() []model.App {
 
 	assignAutoBangs(out)
 	return out
+}
+
+func mergeDuplicateApp(base, next model.App) model.App {
+	// Higher-precedence source (e.g. VerandaEntry CRD or static) wins over auto-discovered routes.
+	if sourceRank(next.Source) > sourceRank(base.Source) {
+		return next
+	}
+	// Within the same source (e.g. envoy-external + envoy-internal HTTPRoutes),
+	// prefer explicit annotations, cleaner non-internal name, and lower weight.
+	res := base
+	if next.Weight < res.Weight {
+		res.Weight = next.Weight
+	}
+	if res.Dock == "auto" && next.Dock != "auto" {
+		res.Dock = next.Dock
+	}
+	if next.Search == "exclude" {
+		res.Search = "exclude"
+	}
+	if res.IconSpec == "" && next.IconSpec != "" {
+		res.IconSpec = next.IconSpec
+	}
+	if res.Description == "" && next.Description != "" {
+		res.Description = next.Description
+	}
+	if res.Bang == "" && next.Bang != "" {
+		res.Bang = next.Bang
+	}
+	if res.StatusKey == "" && next.StatusKey != "" {
+		res.StatusKey = next.StatusKey
+	}
+	// Prefer shorter cleaner title (e.g. "Immich" over "Immich Internal")
+	if len(next.Name) > 0 && len(next.Name) < len(res.Name) {
+		res.Name = next.Name
+	}
+	if len(next.ProfileRules) > 0 {
+		if res.ProfileRules == nil {
+			res.ProfileRules = make(map[string]model.ProfileRule)
+		}
+		for k, v := range next.ProfileRules {
+			res.ProfileRules[k] = v
+		}
+	}
+	return res
+}
+
+func sourceRank(src string) int {
+	switch src {
+	case "static":
+		return 5
+	case "docker":
+		return 4
+	case "crd":
+		return 3
+	case "kubernetes":
+		return 2
+	default:
+		return 1
+	}
+}
+
+func canonicalURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return strings.ToLower(strings.TrimRight(strings.TrimSpace(raw), "/"))
+	}
+	p := strings.TrimRight(u.Path, "/")
+	return strings.ToLower(u.Scheme) + "://" + strings.ToLower(u.Host) + p
 }
 
 func (r *Registry) setSource(source string, apps []model.App) {
@@ -148,39 +231,39 @@ func (r *Registry) loadStatic() {
 		if name == "" {
 			name = deriveDisplayName(id, s.URL)
 		}
-		group := strings.TrimSpace(s.Group)
-		if group == "" {
-			group = "Apps"
+		cat := strings.TrimSpace(s.Category)
+		if cat == "" {
+			cat = strings.TrimSpace(s.Group)
+		}
+		if cat == "" {
+			cat = "Apps"
 		}
 		weight := 100
 		if s.Weight != nil {
 			weight = *s.Weight
 		}
-		modes := s.Modes
-		if len(modes) == 0 {
-			modes = []string{"chill", "work"}
-		}
 		apps = append(apps, model.App{
-			ID:          id,
-			Name:        name,
-			Group:       group,
-			Description: strings.TrimSpace(s.Description),
-			URL:         strings.TrimSpace(s.URL),
-			IconSpec:    strings.TrimSpace(s.Icon),
-			Bang:        strings.ToLower(strings.TrimPrefix(strings.TrimSpace(s.Bang), "!")),
-			Dock:        normalizeDock(s.Dock),
-			Search:      normalizeSearch(s.Search),
-			Weight:      weight,
-			Modes:       modes,
-			StatusKey:   strings.TrimSpace(s.StatusKey),
-			Status:      "ok",
-			Source:      "static",
+			ID:           id,
+			Name:         name,
+			Category:     cat,
+			Description:  strings.TrimSpace(s.Description),
+			URL:          strings.TrimSpace(s.URL),
+			IconSpec:     strings.TrimSpace(s.Icon),
+			Bang:         strings.ToLower(strings.TrimPrefix(strings.TrimSpace(s.Bang), "!")),
+			Dock:         normalizeDock(s.Dock),
+			Search:       normalizeSearch(s.Search),
+			Weight:       weight,
+			Profiles:     normalizeProfiles(s.Profiles),
+			ProfileRules: s.ProfileRules,
+			StatusKey:    strings.TrimSpace(s.StatusKey),
+			Status:       "ok",
+			Source:       "static",
 		})
 	}
 	r.setSource("static", apps)
 }
 
-func parseMetadataApp(prefix, id, defaultGroup, resourceName, defaultURL, source string, meta map[string]string, discoverDefault bool) (model.App, bool) {
+func parseMetadataApp(prefix, id, defaultCategory, resourceName, defaultURL, source string, meta map[string]string, discoverDefault bool) (model.App, bool) {
 	get := func(key string) (string, bool) {
 		if v, ok := meta[prefix+"/"+key]; ok {
 			return strings.TrimSpace(v), true
@@ -218,12 +301,15 @@ func parseMetadataApp(prefix, id, defaultGroup, resourceName, defaultURL, source
 	if name == "" {
 		name = deriveDisplayName(resourceName, appURL)
 	}
-	group, _ := get("group")
-	if group == "" {
-		group = titleCase(defaultGroup)
+	cat, _ := get("category")
+	if cat == "" {
+		cat, _ = get("group")
 	}
-	if group == "" {
-		group = "Apps"
+	if cat == "" {
+		cat = titleCase(defaultCategory)
+	}
+	if cat == "" {
+		cat = "Apps"
 	}
 
 	weight := 100
@@ -239,28 +325,78 @@ func parseMetadataApp(prefix, id, defaultGroup, resourceName, defaultURL, source
 
 	dockRaw, _ := get("dock")
 	searchRaw, _ := get("search")
-	modesRaw, _ := get("modes")
+	profilesRaw, _ := get("profiles")
+	if profilesRaw == "" {
+		profilesRaw, _ = get("modes")
+	}
 	bangRaw, _ := get("bang")
 	iconRaw, _ := get("icon")
 	descRaw, _ := get("description")
 	statusKey, _ := get("status-key")
 
+	profileRules := parseProfileRuleAnnotations(prefix, meta)
+
 	return model.App{
-		ID:          id,
-		Name:        name,
-		Group:       group,
-		Description: descRaw,
-		URL:         appURL,
-		IconSpec:    iconRaw,
-		Bang:        strings.ToLower(strings.TrimPrefix(bangRaw, "!")),
-		Dock:        normalizeDock(dockRaw),
-		Search:      normalizeSearch(searchRaw),
-		Weight:      weight,
-		Modes:       parseModes(modesRaw),
-		StatusKey:   statusKey,
-		Status:      "ok",
-		Source:      source,
+		ID:           id,
+		Name:         name,
+		Category:     cat,
+		Description:  descRaw,
+		URL:          appURL,
+		IconSpec:     iconRaw,
+		Bang:         strings.ToLower(strings.TrimPrefix(bangRaw, "!")),
+		Dock:         normalizeDock(dockRaw),
+		Search:       normalizeSearch(searchRaw),
+		Weight:       weight,
+		Profiles:     parseCSVList(profilesRaw),
+		ProfileRules: profileRules,
+		StatusKey:    statusKey,
+		Status:       "ok",
+		Source:       source,
 	}, true
+}
+
+// Parses annotations like getveranda.dev/profile.work.dock=include or getveranda.dev/profile.chill.hidden=true
+func parseProfileRuleAnnotations(prefix string, meta map[string]string) map[string]model.ProfileRule {
+	var out map[string]model.ProfileRule
+	for k, v := range meta {
+		var rest string
+		if strings.HasPrefix(k, prefix+"/profile.") {
+			rest = strings.TrimPrefix(k, prefix+"/profile.")
+		} else if strings.HasPrefix(k, prefix+".profile.") {
+			rest = strings.TrimPrefix(k, prefix+".profile.")
+		} else {
+			continue
+		}
+		parts := strings.SplitN(rest, ".", 2)
+		if len(parts) != 2 {
+			continue
+		}
+		profID := strings.ToLower(strings.TrimSpace(parts[0]))
+		field := strings.ToLower(strings.TrimSpace(parts[1]))
+		if profID == "" {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]model.ProfileRule)
+		}
+		rule := out[profID]
+		val := strings.TrimSpace(v)
+		switch field {
+		case "hidden":
+			b := strings.EqualFold(val, "true")
+			rule.Hidden = &b
+		case "dock":
+			rule.Dock = normalizeDock(val)
+		case "search":
+			rule.Search = normalizeSearch(val)
+		case "weight":
+			if n, err := strconv.Atoi(val); err == nil {
+				rule.Weight = &n
+			}
+		}
+		out[profID] = rule
+	}
+	return out
 }
 
 func normalizeDock(v string) string {
@@ -283,27 +419,38 @@ func normalizeSearch(v string) string {
 	}
 }
 
-func parseModes(raw string) []string {
+func parseCSVList(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
-		return []string{"chill", "work"}
+		return nil
 	}
 	var out []string
 	for _, p := range strings.Split(raw, ",") {
-		m := strings.ToLower(strings.TrimSpace(p))
-		if m == "chill" || m == "work" {
-			out = append(out, m)
+		if s := strings.ToLower(strings.TrimSpace(p)); s != "" {
+			out = append(out, s)
 		}
 	}
-	if len(out) == 0 {
-		return []string{"chill", "work"}
+	return out
+}
+
+func normalizeProfiles(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(in))
+	for _, p := range in {
+		if s := strings.ToLower(strings.TrimSpace(p)); s != "" {
+			out = append(out, s)
+		}
 	}
 	return out
 }
 
 func deriveDisplayName(resourceName, rawURL string) string {
 	base := resourceName
-	for _, suffix := range []string{"-route", "-httproute", "-ingress"} {
-		base = strings.TrimSuffix(base, suffix)
+	for _, suffix := range []string{"-internal", "-external", "-app", "-route", "-httproute", "-ingress"} {
+		if strings.HasSuffix(strings.ToLower(base), suffix) && len(base) > len(suffix) {
+			base = base[:len(base)-len(suffix)]
+		}
 	}
 	if base == "" {
 		if u, err := url.Parse(rawURL); err == nil && u.Hostname() != "" {
@@ -401,15 +548,14 @@ func nextAutoBang(name string, used map[string]struct{}) string {
 
 func demoApps() []model.App {
 	return []model.App{
-		{ID: "demo/plex", Name: "Plex", Group: "Media", Description: "Movies and series", URL: "https://plex.example.com", IconSpec: "plex", Bang: "p", Dock: "include", Search: "include", Weight: 10, Modes: []string{"chill"}, Status: "ok", Source: "demo"},
-		{ID: "demo/home-assistant", Name: "Home Assistant", Group: "Home", Description: "Lights and climate", URL: "https://ha.example.com", IconSpec: "home-assistant", Bang: "ha", Dock: "include", Search: "include", Weight: 20, Modes: []string{"chill", "work"}, Status: "ok", Source: "demo"},
-		{ID: "demo/karakeep", Name: "Karakeep", Group: "Reading", Description: "Saved articles and links", URL: "https://keep.example.com", IconSpec: "karakeep", Bang: "k", Dock: "include", Search: "include", Weight: 30, Modes: []string{"chill", "work"}, Status: "ok", Source: "demo"},
-		{ID: "demo/grafana", Name: "Grafana", Group: "Observability", Description: "Metrics and dashboards", URL: "https://grafana.example.com", IconSpec: "grafana", Bang: "gr", Dock: "include", Search: "include", Weight: 40, Modes: []string{"work"}, Status: "ok", Source: "demo"},
-		{ID: "demo/immich", Name: "Immich", Group: "Media", Description: "Photo library", URL: "https://immich.example.com", IconSpec: "immich", Bang: "im", Dock: "include", Search: "include", Weight: 50, Modes: []string{"chill", "work"}, Status: "ok", Source: "demo"},
-		{ID: "demo/forgejo", Name: "Forgejo", Group: "Dev", Description: "Git repositories", URL: "https://git.example.com", IconSpec: "forgejo", Bang: "fg", Dock: "include", Search: "include", Weight: 60, Modes: []string{"work"}, Status: "ok", Source: "demo"},
-		{ID: "demo/qbittorrent", Name: "qBittorrent", Group: "Downloads", Description: "Torrent client", URL: "https://qb.example.com", IconSpec: "qbittorrent", Bang: "qb", Dock: "auto", Search: "include", Weight: 70, Modes: []string{"chill", "work"}, Status: "ok", Source: "demo"},
-		{ID: "demo/sabnzbd", Name: "SABnzbd", Group: "Downloads", Description: "Usenet downloader", URL: "https://sab.example.com", IconSpec: "sabnzbd", Bang: "sab", Dock: "auto", Search: "include", Weight: 80, Modes: []string{"chill", "work"}, Status: "ok", Source: "demo"},
-		{ID: "demo/atuin", Name: "Atuin", Group: "Dev", Description: "Shell history sync", URL: "https://atuin.example.com", IconSpec: "atuin", Bang: "at", Dock: "auto", Search: "include", Weight: 90, Modes: []string{"work"}, Status: "ok", Source: "demo"},
-		{ID: "demo/internal-webhook", Name: "Internal Webhook", Group: "System", Description: "Background receiver", URL: "https://hook.example.com", IconSpec: "", Dock: "exclude", Search: "exclude", Weight: 200, Modes: []string{"work"}, Status: "ok", Source: "demo"},
+		{ID: "demo/plex", Name: "Plex", Category: "Media", Description: "Movies and series", URL: "https://plex.example.com", IconSpec: "plex", Bang: "p", Dock: "include", Search: "include", Weight: 10, Profiles: []string{"chill"}, Status: "ok", Source: "demo"},
+		{ID: "demo/home-assistant", Name: "Home Assistant", Category: "Home", Description: "Lights and climate", URL: "https://ha.example.com", IconSpec: "home-assistant", Bang: "ha", Dock: "include", Search: "include", Weight: 20, Status: "ok", Source: "demo"},
+		{ID: "demo/karakeep", Name: "Karakeep", Category: "Reading", Description: "Saved articles and links", URL: "https://keep.example.com", IconSpec: "karakeep", Bang: "k", Dock: "include", Search: "include", Weight: 30, Status: "ok", Source: "demo"},
+		{ID: "demo/grafana", Name: "Grafana", Category: "Observability", Description: "Metrics and dashboards", URL: "https://grafana.example.com", IconSpec: "grafana", Bang: "gr", Dock: "include", Search: "include", Weight: 40, Profiles: []string{"work"}, Status: "ok", Source: "demo"},
+		{ID: "demo/immich", Name: "Immich", Category: "Media", Description: "Photo library", URL: "https://immich.example.com", IconSpec: "immich", Bang: "im", Dock: "include", Search: "include", Weight: 50, Status: "ok", Source: "demo"},
+		{ID: "demo/forgejo", Name: "Forgejo", Category: "Dev", Description: "Git repositories", URL: "https://git.example.com", IconSpec: "forgejo", Bang: "fg", Dock: "include", Search: "include", Weight: 60, Profiles: []string{"work"}, Status: "ok", Source: "demo"},
+		{ID: "demo/qbittorrent", Name: "qBittorrent", Category: "Downloads", Description: "Torrent client", URL: "https://qb.example.com", IconSpec: "qbittorrent", Bang: "qb", Dock: "auto", Search: "include", Weight: 70, Status: "ok", Source: "demo"},
+		{ID: "demo/sabnzbd", Name: "SABnzbd", Category: "Downloads", Description: "Usenet downloader", URL: "https://sab.example.com", IconSpec: "sabnzbd", Bang: "sab", Dock: "auto", Search: "include", Weight: 80, Status: "ok", Source: "demo"},
+		{ID: "demo/atuin", Name: "Atuin", Category: "Dev", Description: "Shell history sync", URL: "https://atuin.example.com", IconSpec: "atuin", Bang: "at", Dock: "auto", Search: "include", Weight: 90, Profiles: []string{"work"}, Status: "ok", Source: "demo"},
 	}
 }

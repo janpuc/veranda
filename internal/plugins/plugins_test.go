@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/janpuc/veranda/internal/config"
+	"github.com/janpuc/veranda/internal/model"
 )
 
 func TestPluginsCuratedAndDeclarative(t *testing.T) {
@@ -127,4 +129,104 @@ func TestThinkStripperAcrossChunks(t *testing.T) {
 	if got.String() != "Use `git rebase -i`." {
 		t.Fatalf("unexpected stripped output: %q", got.String())
 	}
+}
+
+func TestGroundedAIAndNotesPlugin(t *testing.T) {
+	var seenPrompt string
+	var createdNote string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/search":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"results": []map[string]any{
+					{
+						"title":   "Karakeep self-hosted bookmark app",
+						"url":     "https://karakeep.app",
+						"content": "Karakeep is a self-hosted bookmark-everything app with AI tagging.",
+					},
+				},
+			})
+		case r.URL.Path == "/v1/chat/completions":
+			var body struct {
+				Messages []struct {
+					Role    string `json:"role"`
+					Content string `json:"content"`
+				} `json:"messages"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			for _, m := range body.Messages {
+				seenPrompt += m.Content + "\n"
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"Karakeep is your bookmark manager.\"}}]}\n\n"))
+			_, _ = w.Write([]byte("data: [DONE]\n\n"))
+		case r.URL.Path == "/api/v1/bookmarks" && r.Method == http.MethodPost:
+			var body struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			createdNote = body.Text
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":        "note-1",
+				"createdAt": "2026-12-22T10:00:00Z",
+				"content":   map[string]any{"type": "text", "text": body.Text},
+			})
+		case r.URL.Path == "/api/v1/bookmarks" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"bookmarks": []map[string]any{
+					{
+						"id":        "note-1",
+						"createdAt": "2026-12-22T10:00:00Z",
+						"content":   map[string]any{"type": "text", "text": createdNote},
+					},
+				},
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	cfg := config.Default()
+	cfg.Server.DataDir = t.TempDir()
+	cfg.Plugins.AI = &config.AIPluginConfig{
+		BaseURL:   srv.URL + "/v1",
+		Model:     "test-small",
+		SearchURL: srv.URL + "/search?q={query}&format=json",
+	}
+	cfg.Plugins.Notes = &config.NotesPluginConfig{
+		Provider: "karakeep",
+		URL:      srv.URL,
+		APIKey:   "kk-token",
+	}
+
+	mgr, err := NewManager(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+	if err != nil {
+		t.Fatalf("new manager: %v", err)
+	}
+
+	apps := []model.App{{ID: "selfhosted/karakeep", Name: "Karakeep", Category: "Knowledge", URL: "https://keep.example.com", Bang: "k"}}
+	rec := httptest.NewRecorder()
+	if err := mgr.StreamAIAsk(context.Background(), "what is karakeep", apps, rec); err != nil {
+		t.Fatalf("stream ai: %v", err)
+	}
+	out := rec.Body.String()
+	if !strings.Contains(seenPrompt, "Karakeep") || !strings.Contains(seenPrompt, "karakeep.app") {
+		t.Fatalf("expected app catalog and web search in prompt, got: %s", seenPrompt)
+	}
+	if !strings.Contains(out, `"sources"`) || !strings.Contains(out, "Karakeep is your bookmark manager.") {
+		t.Fatalf("expected sources and delta in SSE output, got: %s", out)
+	}
+
+	if err := mgr.CreateNote(context.Background(), "Remember to check backups"); err != nil || createdNote != "Remember to check backups" {
+		t.Fatalf("create note failed: created=%q err=%v", createdNote, err)
+	}
+	notes, err := mgr.ListNotes(context.Background())
+	if err != nil || len(notes) != 1 || notes[0].Text != "Remember to check backups" {
+		t.Fatalf("list notes failed: notes=%+v err=%v", notes, err)
+	}
+	_ = bytes.NewBuffer(nil)
 }

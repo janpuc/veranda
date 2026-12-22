@@ -1,12 +1,26 @@
-# Veranda
-
-**A quiet, 0 ms startpage and homelab portal for desktop and phone.**
-
-Veranda opens instantly from local cache (even offline), keeps your homelab services organized automatically via Kubernetes or Docker, and stays calm until you type. No blinking status walls, no heavy SPA hydration, under 25 MB RAM.
-
-[Website & Docs](https://janpuc.github.io/veranda/) · [Releases](https://github.com/janpuc/veranda/releases) · [Architecture ADRs](docs/decisions/README.md)
-
-![Veranda Alpine Dusk depth scene with dock and command bar](docs/images/alpine-dusk.webp)
+<div align="center">
+  <img src="web/public/icons/veranda.svg" alt="Veranda" width="76" height="76" />
+  <h1>Veranda</h1>
+  <p><strong>A quiet, 0 ms startpage and homelab portal for desktop and phone.</strong></p>
+  <p>
+    Opens instantly from local cache (even offline), discovers your Kubernetes and Docker services automatically, and stays calm until you start typing.
+  </p>
+  <p>
+    <a href="https://github.com/janpuc/veranda/releases/latest"><img src="https://img.shields.io/github/v/release/janpuc/veranda?style=flat-square&color=95bee6&labelColor=131d2e" alt="Latest Release" /></a>
+    <a href="https://github.com/janpuc/veranda/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/janpuc/veranda/ci.yml?style=flat-square&label=CI&labelColor=131d2e" alt="CI Status" /></a>
+    <a href="https://github.com/janpuc/veranda/pkgs/container/veranda"><img src="https://img.shields.io/badge/GHCR-amd64%20%7C%20arm64-95bee6?style=flat-square&labelColor=131d2e" alt="Multi-arch Container" /></a>
+    <a href="https://getveranda.dev/docs/"><img src="https://img.shields.io/badge/Helm-OCI%20Chart-95bee6?style=flat-square&labelColor=131d2e" alt="OCI Helm Chart" /></a>
+    <a href="https://getveranda.dev"><img src="https://img.shields.io/badge/RAM-%3C25%20MB-95bee6?style=flat-square&labelColor=131d2e" alt="Under 25 MB RAM" /></a>
+  </p>
+  <p>
+    <a href="https://getveranda.dev"><strong>Website</strong></a> ·
+    <a href="https://getveranda.dev/docs/"><strong>Docs</strong></a> ·
+    <a href="https://github.com/janpuc/veranda/releases"><strong>Releases &amp; Extensions</strong></a> ·
+    <a href="docs/decisions/README.md"><strong>Architecture ADRs</strong></a>
+  </p>
+  <br />
+  <img src="docs/images/alpine-dusk.webp" alt="Veranda Alpine Dusk depth scene with dock and command bar" width="100%" />
+</div>
 
 ## Gallery
 
@@ -135,7 +149,29 @@ Add `getveranda.dev/<key>` annotations to any `HTTPRoute`, `Ingress`, or `Servic
 
 ### `VerandaEntry` CRD (External & Secret-Backed Apps)
 
-Add external sites (routers, NAS devices, SaaS tools) in GitOps without exposing private hostnames in public repositories:
+Add external sites (routers, NAS devices, SaaS tools) directly in GitOps.
+
+**Plain entry (inline fields):**
+
+```yaml
+apiVersion: getveranda.dev/v1alpha1
+kind: VerandaEntry
+metadata:
+  name: github-org
+  namespace: work
+spec:
+  name: GitHub
+  url: https://github.com/my-org
+  searchUrl: https://github.com/search?q={query}
+  category: Development
+  icon: github
+  bang: org
+  dock: include
+  weight: 20
+  profiles: ["work"]
+```
+
+**Secret-backed entry (keeps private names and URLs out of public repositories):**
 
 ```yaml
 apiVersion: getveranda.dev/v1alpha1
@@ -148,11 +184,16 @@ spec:
   icon: unifi
   dock: include
   weight: 10
+  profiles: ["chill", "work"]
+  profileRules:
+    work:
+      dock: exclude
+  # Bulk secret keys: name, url, description, icon, bang, searchUrl
   secretRef:
-    name: router-veranda-secret # keys: name, url, description, icon, bang, searchUrl
+    name: router-veranda-secret
 ```
 
-Set `discovery.kubernetes.syncCrd: true` in `veranda.yaml` if you also want Veranda to auto-generate owned `VerandaEntry` resources from discovered routes. Non-Kubernetes users declare the exact same fields under `discovery.static` in `veranda.yaml` using `${ENV_VAR}` placeholders.
+You can also reference individual keys via `urlFrom.secretKeyRef` or `nameFrom.secretKeyRef` (enable `rbac.readSecrets=true` in the Helm chart when using Secrets). Set `discovery.kubernetes.syncCrd: true` in `veranda.yaml` if you also want Veranda to auto-generate owned `VerandaEntry` resources from discovered routes. Non-Kubernetes users declare the exact same fields under `discovery.static` in `veranda.yaml` using `${ENV_VAR}` placeholders.
 
 ## Plugins
 

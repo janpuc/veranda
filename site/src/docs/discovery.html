@@ -138,8 +138,29 @@
 
         <h2>VerandaEntry CRD &amp; Secret-Backed Fields</h2>
         <p>
-          Add external sites (routers, NAS boxes, SaaS tools) directly in GitOps using <code>VerandaEntry</code>. To
-          avoid committing private hostnames or labels into a public repository, reference a Kubernetes Secret via
+          Add external sites (routers, NAS boxes, SaaS tools) directly in GitOps using <code>VerandaEntry</code>.
+        </p>
+
+        <h3>Plain Entry (Inline Fields)</h3>
+        <pre><code>apiVersion: getveranda.dev/v1alpha1
+kind: VerandaEntry
+metadata:
+  name: github-org
+  namespace: work
+spec:
+  name: GitHub
+  url: https://github.com/my-org
+  searchUrl: https://github.com/search?q={query}
+  category: Development
+  icon: github
+  bang: org
+  dock: include
+  weight: 20
+  profiles: ["work"]</code></pre>
+
+        <h3>Secret-Backed Entry</h3>
+        <p>
+          To avoid committing private hostnames or labels into a public repository, reference a Kubernetes Secret via
           <code>spec.secretRef</code> or per-field <code>*From.secretKeyRef</code> (requires
           <code>rbac.readSecrets=true</code> in the Helm chart).
         </p>

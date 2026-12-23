@@ -24,6 +24,9 @@ export interface SettingsSheetDeps {
   wallpapers: WallpaperItem[];
   profiles: Profile[];
   getDockLimits: () => { maxPinned: number; recentCount: number };
+  getHistoryCount: () => number;
+  syncBrowserHistoryNow: () => Promise<{ collected: number; syncedRemote: number | null }>;
+  clearRememberedHistory: () => Promise<boolean>;
   setLocalWallpapers: (walls: WallpaperItem[]) => void;
   setSessionProfile: (id: string | null) => void;
   updatePrefs: (patch: Partial<Prefs>) => void;
@@ -428,9 +431,10 @@ async function renderSyncTab(pane: HTMLElement, deps: SettingsSheetDeps, rerende
       );
 
       const hasPerm = await hasBrowserHistoryPermission();
+      const histEnabled = Boolean(extCfg.browserHistoryEnabled && hasPerm);
       const histToggle = makeToggle(
         "Browser history and bookmarks",
-        Boolean(extCfg.browserHistoryEnabled && hasPerm),
+        histEnabled,
         async (v) => {
           if (v && !(await requestBrowserHistoryPermission())) {
             deps.showToast("Browser history permission was not granted");
@@ -438,11 +442,61 @@ async function renderSyncTab(pane: HTMLElement, deps: SettingsSheetDeps, rerende
             return;
           }
           saveExtensionConfig({ ...loadExtensionConfig(), browserHistoryEnabled: v });
-          deps.showToast(v ? "Browser history autocomplete enabled" : "Browser history autocomplete disabled");
+          if (v) {
+            const res = await deps.syncBrowserHistoryNow();
+            deps.showToast(
+              res.syncedRemote !== null
+                ? `Remembered ${res.collected} sites and synced to Veranda`
+                : `Remembered ${res.collected} sites locally`
+            );
+          } else {
+            deps.showToast("Browser history autocomplete disabled");
+          }
+          rerender();
         },
-        "Suggest previously visited sites with local favicons"
+        "Remember your top visited sites and bookmarks with real favicons"
       );
       extRows.push(searchRow, profRow, histToggle);
+
+      if (histEnabled) {
+        const syncToggle = makeToggle(
+          "Sync top sites to Veranda",
+          extCfg.syncHistoryToServer !== false,
+          async (v) => {
+            saveExtensionConfig({ ...loadExtensionConfig(), syncHistoryToServer: v });
+            if (v) {
+              const res = await deps.syncBrowserHistoryNow();
+              deps.showToast(
+                res.syncedRemote !== null ? `Synced ${res.syncedRemote} sites to Veranda` : "Save a Server URL to sync"
+              );
+            } else {
+              deps.showToast("History sync to server paused (local only)");
+            }
+            rerender();
+          },
+          "Share sanitized top sites with your phone PWA and other browsers (strips query params and auth pages)"
+        );
+
+        const syncNowRow = el("div", "toggle-row");
+        const syncNowBtn = el("button", "btn", "Sync now");
+        syncNowBtn.type = "button";
+        syncNowBtn.addEventListener("click", async () => {
+          syncNowBtn.disabled = true;
+          const res = await deps.syncBrowserHistoryNow();
+          syncNowBtn.disabled = false;
+          deps.showToast(
+            res.syncedRemote !== null
+              ? `Synced ${res.syncedRemote} sites to Veranda`
+              : `Indexed ${res.collected} local sites`
+          );
+          rerender();
+        });
+        syncNowRow.append(
+          makeRowMeta("Remembered websites", `${deps.getHistoryCount()} sites indexed for 0 ms omnibox recall`),
+          syncNowBtn
+        );
+        extRows.push(syncToggle, syncNowRow);
+      }
     }
 
     pane.append(connCard, makeSettingsCard(extRows));
@@ -511,6 +565,23 @@ async function renderSyncTab(pane: HTMLElement, deps: SettingsSheetDeps, rerende
   tokCard.append(tokBody);
   pane.append(tokCard, listContainer);
   void refreshTokenList();
+
+  const histRow = el("div", "toggle-row");
+  const clearHistBtn = el("button", "btn", "Clear history");
+  clearHistBtn.type = "button";
+  clearHistBtn.addEventListener("click", async () => {
+    await deps.clearRememberedHistory();
+    deps.showToast("Cleared remembered websites");
+    rerender();
+  });
+  histRow.append(
+    makeRowMeta(
+      "Remembered websites",
+      `${deps.getHistoryCount()} sites synced across devices for instant omnibox recall`
+    ),
+    clearHistBtn
+  );
+  pane.append(makeSettingsCard([histRow]));
 
   if (deps.state.config.authMode === "oidc" && deps.state.user.authenticated) {
     const accRow = el("div", "toggle-row");

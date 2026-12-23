@@ -139,6 +139,18 @@ export function recordVisitRemote(entry: HistoryEntry): void {
   } catch {}
 }
 
+export async function syncHistoryBatch(entries: HistoryEntry[]): Promise<number | null> {
+  if (entries.length === 0) return 0;
+  const data = await apiJSON<{ synced?: number }>("/api/history/sync", {
+    method: "POST",
+    body: { entries },
+  });
+  return typeof data?.synced === "number" ? data.synced : null;
+}
+
+export const clearHistoryRemote = (): Promise<boolean> =>
+  apiOk("/api/history", { method: "DELETE" });
+
 export async function streamAIAsk(
   query: string,
   onDelta: (chunk: string) => void,

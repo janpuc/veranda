@@ -120,6 +120,7 @@ export function loadExtensionConfig(): ExtensionSyncConfig {
         serverUrl: (parsed.serverUrl || "").replace(/\/+$/, ""),
         token: parsed.token || "",
         browserHistoryEnabled: Boolean(parsed.browserHistoryEnabled),
+        syncHistoryToServer: parsed.syncHistoryToServer !== false,
         defaultProfile: parsed.defaultProfile || "",
         safariInterceptEngine: parsed.safariInterceptEngine || defaultSafariEngine,
       };
@@ -131,6 +132,7 @@ export function loadExtensionConfig(): ExtensionSyncConfig {
     serverUrl: "",
     token: "",
     browserHistoryEnabled: false,
+    syncHistoryToServer: true,
     defaultProfile: "",
     safariInterceptEngine: defaultSafariEngine,
   };
@@ -152,6 +154,8 @@ export function syncExtensionSearchConfig(cfg: ExtensionSyncConfig): void {
   const payload = {
     serverUrl: cfg.serverUrl.trim().replace(/\/+$/, ""),
     token: cfg.token.trim(),
+    browserHistoryEnabled: Boolean(cfg.browserHistoryEnabled),
+    syncHistoryToServer: cfg.syncHistoryToServer !== false,
     safariInterceptEngine: cfg.safariInterceptEngine || (isSafariExtension() ? "ecosia" : "off"),
   };
   try {
@@ -174,6 +178,7 @@ export function saveExtensionConfig(cfg: ExtensionSyncConfig): void {
     serverUrl: cfg.serverUrl.trim().replace(/\/+$/, ""),
     token: cfg.token.trim(),
     browserHistoryEnabled: Boolean(cfg.browserHistoryEnabled),
+    syncHistoryToServer: cfg.syncHistoryToServer !== false,
     defaultProfile: (cfg.defaultProfile || "").trim(),
     safariInterceptEngine: cfg.safariInterceptEngine || (isSafariExtension() ? "ecosia" : "off"),
   };

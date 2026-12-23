@@ -155,26 +155,41 @@ export function filterApps(query: string, apps: AppItem[]): Array<{ app: AppItem
 }
 
 export function rankHistory(query: string, entries: HistoryEntry[]): Array<{ entry: HistoryEntry; score: number }> {
-  const q = query.trim();
+  const q = query.trim().toLowerCase();
   if (!q) return [];
   const now = Date.now();
+  const hasSlash = q.includes("/");
+
   return entries
     .map((entry) => {
-      const textScore = Math.max(
-        fuzzyScore(q, entry.title) * 1.1,
-        fuzzyScore(q, entry.host) * 1.2,
-        fuzzyScore(q, entry.url) * 0.85
-      );
+      const cleanHost = (entry.host || "").toLowerCase().replace(/^www\./, "");
+      const cleanUrl = (entry.url || "").toLowerCase().replace(/^https?:\/\/(?:www\.)?/, "");
+      const hostScore = fuzzyScore(q, cleanHost);
+      const titleScore = fuzzyScore(q, entry.title || "");
+      const urlScore = fuzzyScore(q, cleanUrl);
+      const textScore = Math.max(hostScore * 1.25, titleScore * 1.05, urlScore * 0.9);
       if (textScore < 20) return { entry, score: 0 };
+
+      let bonus = 0;
+      if (cleanHost.startsWith(q)) bonus += 28;
+      else if (cleanHost.split(".").some((part) => part.startsWith(q))) bonus += 16;
+
+      if (!hasSlash) {
+        try {
+          const p = new URL(entry.url).pathname;
+          if (!p || p === "/") bonus += 14;
+        } catch {}
+      }
+
       const ageMs = Math.max(0, now - Date.parse(entry.lastVisitedAt || ""));
       const ageDays = ageMs / 86400000;
-      const recency = 20 / (1 + ageDays / 7);
-      const freq = Math.min(18, Math.log2((entry.visitCount || 1) + 1) * 5);
-      return { entry, score: textScore + recency + freq };
+      const recency = 22 / (1 + ageDays / 10);
+      const freq = Math.min(24, Math.log2((entry.visitCount || 1) + 1) * 6);
+      return { entry, score: textScore + bonus + recency + freq };
     })
     .filter((x) => x.score > 0)
     .sort((a, b) => b.score - a.score)
-    .slice(0, 5);
+    .slice(0, 6);
 }
 
 export function filterScenes(query: string, scenes: SceneItem[]): SceneItem[] {

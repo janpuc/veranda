@@ -232,6 +232,7 @@ export interface ExtensionSyncConfig {
   serverUrl: string;
   token: string;
   browserHistoryEnabled?: boolean;
+  syncHistoryToServer?: boolean;
   defaultProfile?: string; // "" or "auto" = schedule/synced, otherwise profile ID
   safariInterceptEngine?: SafariInterceptEngine;
 }

@@ -14,6 +14,7 @@ This directory stores architectural decisions for Veranda using [MADR](https://a
 - [ADR-0007](0007-openable-vs-searchable-apps-and-settings-redesign.md): Distinguish open-only apps from searchable apps and redesign Settings
 - [ADR-0008](0008-oci-helm-chart-and-static-docs-site.md): Publish OCI Helm chart with bundled CRD and deploy static website/docs
 - [ADR-0009](0009-extension-search-engine-override.md): Register Veranda as a browser search engine in the extension with local DNR routing
+- [ADR-0010](0010-frecency-history-sync-and-site-aggregation.md): Frecency site aggregation and sanitized cross-device history sync
 
 ## Adding a New Decision
 

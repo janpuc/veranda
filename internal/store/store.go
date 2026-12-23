@@ -281,19 +281,115 @@ func (s *Store) RecordVisit(ctx context.Context, userID string, entry model.Hist
 		return err
 	}
 
-	// Keep table compact per user (max 300 entries)
+	// Keep table compact per user: preserve top 400 most recent plus top 200 most visited (max 600)
 	_, _ = s.db.ExecContext(ctx, `
 		DELETE FROM visit_history
 		WHERE user_id = ? AND url NOT IN (
-			SELECT url FROM visit_history WHERE user_id = ? ORDER BY last_visited_at DESC LIMIT 300
+			SELECT url FROM (
+				SELECT url FROM visit_history WHERE user_id = ? ORDER BY last_visited_at DESC LIMIT 400
+			)
+			UNION
+			SELECT url FROM (
+				SELECT url FROM visit_history WHERE user_id = ? ORDER BY visit_count DESC, last_visited_at DESC LIMIT 200
+			)
 		)
-	`, userID, userID)
+	`, userID, userID, userID)
 	return nil
 }
 
+func (s *Store) SyncHistory(ctx context.Context, userID string, entries []model.HistoryEntry) (int, error) {
+	if len(entries) == 0 {
+		return 0, nil
+	}
+	if len(entries) > 300 {
+		entries = entries[:300]
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO visit_history (user_id, url, app_id, title, host, icon_url, visit_count, last_visited_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(user_id, url) DO UPDATE SET
+			app_id = CASE WHEN excluded.app_id != '' THEN excluded.app_id ELSE visit_history.app_id END,
+			title = CASE WHEN excluded.title != '' THEN excluded.title ELSE visit_history.title END,
+			host = CASE WHEN excluded.host != '' THEN excluded.host ELSE visit_history.host END,
+			icon_url = CASE WHEN excluded.icon_url != '' THEN excluded.icon_url ELSE visit_history.icon_url END,
+			visit_count = MAX(visit_history.visit_count, excluded.visit_count),
+			last_visited_at = MAX(visit_history.last_visited_at, excluded.last_visited_at)
+	`)
+	if err != nil {
+		return 0, err
+	}
+	defer stmt.Close()
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	synced := 0
+	for _, entry := range entries {
+		rawURL := strings.TrimSpace(entry.URL)
+		if rawURL == "" || (!strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://")) {
+			continue
+		}
+		host := strings.TrimSpace(entry.Host)
+		if host == "" {
+			if u, err := url.Parse(rawURL); err == nil {
+				host = strings.ToLower(u.Hostname())
+			}
+		}
+		if host == "" {
+			continue
+		}
+		title := strings.TrimSpace(entry.Title)
+		if title == "" {
+			title = host
+		}
+		count := entry.VisitCount
+		if count < 1 {
+			count = 1
+		}
+		visitedAt := strings.TrimSpace(entry.LastVisitedAt)
+		if _, err := time.Parse(time.RFC3339Nano, visitedAt); err != nil {
+			if _, err2 := time.Parse(time.RFC3339, visitedAt); err2 != nil {
+				visitedAt = now
+			}
+		}
+		if _, err := stmt.ExecContext(ctx, userID, rawURL, entry.AppID, title, host, entry.IconURL, count, visitedAt); err != nil {
+			return 0, err
+		}
+		synced++
+	}
+
+	_, _ = tx.ExecContext(ctx, `
+		DELETE FROM visit_history
+		WHERE user_id = ? AND url NOT IN (
+			SELECT url FROM (
+				SELECT url FROM visit_history WHERE user_id = ? ORDER BY last_visited_at DESC LIMIT 400
+			)
+			UNION
+			SELECT url FROM (
+				SELECT url FROM visit_history WHERE user_id = ? ORDER BY visit_count DESC, last_visited_at DESC LIMIT 200
+			)
+		)
+	`, userID, userID, userID)
+
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return synced, nil
+}
+
+func (s *Store) ClearHistory(ctx context.Context, userID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM visit_history WHERE user_id = ?`, userID)
+	return err
+}
+
 func (s *Store) ListHistory(ctx context.Context, userID string, limit int) ([]model.HistoryEntry, error) {
-	if limit <= 0 || limit > 300 {
-		limit = 120
+	if limit <= 0 || limit > 600 {
+		limit = 300
 	}
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT url, app_id, title, host, icon_url, visit_count, last_visited_at

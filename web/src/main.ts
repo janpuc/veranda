@@ -11,6 +11,7 @@ import "@fontsource/instrument-serif/latin-400.css";
 import "./styles.css";
 
 import {
+  clearHistoryRemote,
   executeCustomCommand,
   fetchState,
   pushPrefs,
@@ -36,14 +37,15 @@ import { BUNDLED_WALLPAPERS, DEFAULT_PROFILES } from "./defaults";
 import { applyIconSrc, el } from "./dom";
 import {
   canonicalUrl,
+  clearLocalHistory,
   faviconUrlFor,
   hostOfUrl,
   loadLocalHistory,
   mergeHistory,
-  recentBrowserAppVisits,
   recordVisit,
   saveLocalHistory,
   searchBrowserHistory,
+  syncBrowserHistory,
 } from "./history";
 import { renderAppsSheet, type AppsSheetState } from "./sheets/apps";
 import { renderNotesSheet } from "./sheets/notes";
@@ -179,7 +181,7 @@ handleInitialQueryParams();
 // --- Background Hydration ---
 if (isExtensionContext()) {
   syncExtensionSearchConfig(loadExtensionConfig());
-  void hydrateBrowserRecentApps();
+  void hydrateBrowserHistory(false);
 }
 void listLocalWallpapers().then((walls) => {
   localWallpapers = walls;
@@ -709,12 +711,22 @@ function openDestination(info: { url: string; appId?: string; title?: string; ic
 
 // --- Background Sync & Preferences ---
 
-async function hydrateBrowserRecentApps(): Promise<void> {
-  const browserVisits = await recentBrowserAppVisits(state.apps || []);
-  if (browserVisits.length === 0) return;
-  historyEntries = mergeHistory(historyEntries, browserVisits);
-  saveLocalHistory(historyEntries);
+async function hydrateBrowserHistory(force = false): Promise<{ collected: number; syncedRemote: number | null }> {
+  const res = await syncBrowserHistory(state.apps || [], historyEntries, force);
+  if (res.collected > 0) {
+    historyEntries = res.merged;
+    renderDock();
+  }
+  return { collected: res.collected, syncedRemote: res.syncedRemote };
+}
+
+async function clearRememberedHistory(): Promise<boolean> {
+  clearLocalHistory();
+  historyEntries = [];
+  state.history = [];
+  saveCachedState(state);
   renderDock();
+  return clearHistoryRemote();
 }
 
 async function syncFromServer(): Promise<void> {
@@ -741,7 +753,7 @@ async function syncFromServer(): Promise<void> {
     saveLocalHistory(historyEntries);
     saveCachedState(state);
     renderAll();
-    void hydrateBrowserRecentApps();
+    void hydrateBrowserHistory(false);
     if (activeSheet === "apps") openAppsSheetContent();
     if (activeSheet === "weather" && state.weather) renderWeatherSheet(elSheetTitle, elSheetBody, state.weather);
   }
@@ -1452,6 +1464,9 @@ function openSettingsSheetContent(): void {
     wallpapers: allWallpapers(),
     profiles: availableProfiles(),
     getDockLimits: effectiveDockLimits,
+    getHistoryCount: () => historyEntries.length,
+    syncBrowserHistoryNow: () => hydrateBrowserHistory(true),
+    clearRememberedHistory,
     setLocalWallpapers: (walls) => {
       localWallpapers = walls;
     },

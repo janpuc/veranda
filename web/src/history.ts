@@ -1,8 +1,17 @@
-import { recordVisitRemote, resolveApiUrl } from "./api";
+import { recordVisitRemote, resolveApiUrl, syncHistoryBatch } from "./api";
 import { isExtensionContext, loadExtensionConfig } from "./storage";
 import type { AppItem, HistoryEntry } from "./types";
 
 const LOCAL_HISTORY_KEY = "veranda.history.v2";
+const HISTORY_SYNC_AT_KEY = "veranda.history.lastSyncAt";
+const HISTORY_SYNC_INTERVAL_MS = 10 * 60 * 1000;
+const LOCAL_HISTORY_MAX = 400;
+
+interface BookmarkNode {
+  url?: string;
+  title?: string;
+  children?: BookmarkNode[];
+}
 
 declare const chrome: {
   runtime?: {
@@ -13,12 +22,19 @@ declare const chrome: {
     request: (perms: { permissions: string[] }) => Promise<boolean>;
   };
   history?: {
-    search: (q: { text: string; maxResults?: number; startTime?: number }) => Promise<Array<{ url?: string; title?: string; visitCount?: number; lastVisitTime?: number }>>;
+    search: (q: { text: string; maxResults?: number; startTime?: number }) => Promise<
+      Array<{ url?: string; title?: string; visitCount?: number; lastVisitTime?: number }>
+    >;
   };
   bookmarks?: {
     search: (query: string) => Promise<Array<{ url?: string; title?: string }>>;
+    getTree?: () => Promise<BookmarkNode[]>;
   };
 } | undefined;
+
+const AUTH_HOST_RE = /^(?:accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com|auth\.|id\.|sso\.|oauth\.)/i;
+const AUTH_PATH_RE = /\/(?:oauth2?|auth|login|signin|sign-in|logout|callback|sso|authorize|saml|oidc)(?:\/|$)/i;
+const SENSITIVE_PARAM_RE = /^(?:token|access_token|id_token|code|state|secret|password|passwd|key|api_key|session|sid|sig|auth)$/i;
 
 export function canonicalUrl(raw: string): string {
   try {
@@ -44,14 +60,43 @@ export function isSearchResultUrl(raw: string): boolean {
     const u = new URL(raw);
     const host = u.hostname.toLowerCase();
     const path = u.pathname.toLowerCase();
-    const hasQ = u.searchParams.has("q") || u.searchParams.has("query");
+    const hasQ = u.searchParams.has("q") || u.searchParams.has("query") || u.searchParams.has("p");
     if (!hasQ) return false;
-    if (path === "/search" || path === "/search/" || path === "/go") return true;
+    if (path === "/search" || path === "/search/" || path === "/go" || path === "/results") return true;
     if (host.includes("duckduckgo.com") && path === "/") return true;
     if (host.startsWith("search.")) return true;
     return false;
   } catch {
     return false;
+  }
+}
+
+// Sanitizes a browser history URL before local indexing or server sync:
+// strips query/hash, skips auth/OAuth/search/sensitive URLs and private IPs (unless known app)
+export function sanitizeBrowserUrl(raw: string, appHosts?: Set<string>): { url: string; rootUrl: string; host: string; isRoot: boolean } | null {
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (isSearchResultUrl(raw)) return null;
+
+    const host = u.hostname.toLowerCase();
+    if (!host) return null;
+
+    const isKnownApp = Boolean(appHosts && appHosts.has(host));
+    if (!isKnownApp) {
+      if (host === "localhost" || host === "127.0.0.1" || host === "[::1]") return null;
+      if (AUTH_HOST_RE.test(host) || AUTH_PATH_RE.test(u.pathname)) return null;
+      for (const k of u.searchParams.keys()) {
+        if (SENSITIVE_PARAM_RE.test(k)) return null;
+      }
+    }
+
+    const origin = `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}`;
+    const cleanPath = u.pathname.replace(/\/+$/, "");
+    const cleanUrl = cleanPath ? `${origin}${cleanPath}` : origin;
+    return { url: cleanUrl, rootUrl: origin, host, isRoot: !cleanPath };
+  } catch {
+    return null;
   }
 }
 
@@ -93,9 +138,18 @@ export function loadLocalHistory(): HistoryEntry[] {
 
 export function saveLocalHistory(entries: HistoryEntry[]): void {
   try {
-    localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(entries.slice(0, 200)));
+    localStorage.setItem(LOCAL_HISTORY_KEY, JSON.stringify(entries.slice(0, LOCAL_HISTORY_MAX)));
   } catch {
     // Ignore storage quota errors
+  }
+}
+
+export function clearLocalHistory(): void {
+  try {
+    localStorage.removeItem(LOCAL_HISTORY_KEY);
+    localStorage.removeItem(HISTORY_SYNC_AT_KEY);
+  } catch {
+    // Ignore
   }
 }
 
@@ -122,7 +176,7 @@ export function mergeHistory(local: HistoryEntry[], remote: HistoryEntry[]): His
   }
   return Array.from(byUrl.values())
     .sort((a, b) => (b.lastVisitedAt || "").localeCompare(a.lastVisitedAt || ""))
-    .slice(0, 200);
+    .slice(0, LOCAL_HISTORY_MAX);
 }
 
 export function recordVisit(
@@ -148,7 +202,7 @@ export function recordVisit(
     visitCount: (prev?.visitCount || 0) + 1,
     lastVisitedAt: now,
   };
-  const next = [entry, ...current.filter((e) => canonicalUrl(e.url) !== key)].slice(0, 200);
+  const next = [entry, ...current.filter((e) => canonicalUrl(e.url) !== key)].slice(0, LOCAL_HISTORY_MAX);
   saveLocalHistory(next);
   recordVisitRemote(entry);
   return next;
@@ -179,91 +233,255 @@ export async function requestBrowserHistoryPermission(): Promise<boolean> {
   }
 }
 
-export async function recentBrowserAppVisits(apps: AppItem[]): Promise<HistoryEntry[]> {
+function flattenBookmarks(nodes: BookmarkNode[], out: Array<{ url: string; title: string }>): void {
+  for (const n of nodes) {
+    if (n.url) out.push({ url: n.url, title: n.title || "" });
+    if (n.children) flattenBookmarks(n.children, out);
+  }
+}
+
+function cleanSiteTitle(rawTitle: string, host: string): string {
+  const t = (rawTitle || "").trim();
+  if (!t) return host.replace(/^www\./, "");
+  return t.length > 72 ? t.slice(0, 72).trim() : t;
+}
+
+// Aggregates browser history (90 days) and bookmarks into top frecency roots, frequent subpages, and visited apps
+export async function collectBrowserTopSites(apps: AppItem[]): Promise<HistoryEntry[]> {
   const api = extApi();
-  if (!isExtensionContext() || !api?.history || !loadExtensionConfig().browserHistoryEnabled || apps.length === 0) {
+  if (!isExtensionContext() || !api || !loadExtensionConfig().browserHistoryEnabled) {
     return [];
   }
+
   const byCanon = new Map(apps.map((a) => [canonicalUrl(a.url), a]));
   const byHost = new Map<string, AppItem>();
+  const appHosts = new Set<string>();
   for (const a of apps) {
     const h = hostOfUrl(a.url);
-    if (h && !byHost.has(h)) byHost.set(h, a);
-  }
-  try {
-    const items = await api.history.search({
-      text: "",
-      maxResults: 1000,
-      startTime: Date.now() - 14 * 24 * 60 * 60 * 1000,
-    });
-    const out: HistoryEntry[] = [];
-    const seen = new Set<string>();
-    for (const it of items) {
-      if (!it.url || !/^https?:\/\//i.test(it.url) || isSearchResultUrl(it.url)) continue;
-      const app = byCanon.get(canonicalUrl(it.url)) || byHost.get(hostOfUrl(it.url));
-      if (!app || seen.has(app.id)) continue;
-      seen.add(app.id);
-      out.push({
-        url: app.url,
-        appId: app.id,
-        title: app.name,
-        host: hostOfUrl(app.url),
-        iconUrl: app.iconUrl,
-        visitCount: it.visitCount || 1,
-        lastVisitedAt: it.lastVisitTime ? new Date(it.lastVisitTime).toISOString() : new Date().toISOString(),
-      });
+    if (h) {
+      appHosts.add(h);
+      if (!byHost.has(h)) byHost.set(h, a);
     }
-    return out;
+  }
+
+  interface AggItem {
+    entry: HistoryEntry;
+    isRoot: boolean;
+    isBookmark: boolean;
+    isApp: boolean;
+  }
+  const agg = new Map<string, AggItem>();
+
+  const upsert = (
+    url: string,
+    host: string,
+    title: string,
+    visits: number,
+    lastISO: string,
+    opts: { isRoot: boolean; isBookmark?: boolean; app?: AppItem }
+  ) => {
+    const key = canonicalUrl(url);
+    const prev = agg.get(key);
+    if (!prev) {
+      agg.set(key, {
+        entry: {
+          url,
+          appId: opts.app?.id,
+          title: opts.app?.name || cleanSiteTitle(title, host),
+          host,
+          iconUrl: opts.app?.iconUrl,
+          visitCount: Math.max(1, visits),
+          lastVisitedAt: lastISO,
+        },
+        isRoot: opts.isRoot,
+        isBookmark: Boolean(opts.isBookmark),
+        isApp: Boolean(opts.app),
+      });
+      return;
+    }
+    prev.entry.visitCount = opts.isRoot
+      ? prev.entry.visitCount + Math.max(1, visits)
+      : Math.max(prev.entry.visitCount, Math.max(1, visits));
+    if (lastISO > prev.entry.lastVisitedAt) prev.entry.lastVisitedAt = lastISO;
+    if (opts.app) {
+      prev.entry.appId = opts.app.id;
+      prev.entry.title = opts.app.name;
+      prev.entry.iconUrl = opts.app.iconUrl;
+      prev.isApp = true;
+    } else if (opts.isRoot && title && prev.entry.title === host.replace(/^www\./, "")) {
+      prev.entry.title = cleanSiteTitle(title, host);
+    }
+    if (opts.isBookmark) prev.isBookmark = true;
+  };
+
+  try {
+    if (api.history) {
+      const items = await api.history.search({
+        text: "",
+        maxResults: 2500,
+        startTime: Date.now() - 90 * 24 * 60 * 60 * 1000,
+      });
+      for (const it of items) {
+        if (!it.url) continue;
+        const clean = sanitizeBrowserUrl(it.url, appHosts);
+        if (!clean) continue;
+        const lastISO = it.lastVisitTime ? new Date(it.lastVisitTime).toISOString() : new Date().toISOString();
+        const count = Math.max(1, it.visitCount || 1);
+        const app = byCanon.get(canonicalUrl(clean.url)) || byHost.get(clean.host);
+
+        if (app) {
+          upsert(app.url, hostOfUrl(app.url) || clean.host, app.name, count, lastISO, { isRoot: true, app });
+          continue;
+        }
+
+        // Always aggregate onto the clean site root so typing a domain prefix finds it immediately
+        upsert(clean.rootUrl, clean.host, clean.isRoot ? it.title || "" : "", count, lastISO, { isRoot: true });
+
+        // Also keep frequently visited clean subpages (e.g. specific repos or dashboards)
+        if (!clean.isRoot && count >= 3) {
+          upsert(clean.url, clean.host, it.title || "", count, lastISO, { isRoot: false });
+        }
+      }
+    }
+
+    if (api.bookmarks) {
+      const flat: Array<{ url: string; title: string }> = [];
+      if (api.bookmarks.getTree) {
+        const tree = await api.bookmarks.getTree();
+        flattenBookmarks(tree || [], flat);
+      } else {
+        const list = await api.bookmarks.search("");
+        for (const b of list || []) {
+          if (b.url) flat.push({ url: b.url, title: b.title || "" });
+        }
+      }
+      const nowISO = new Date().toISOString();
+      for (const bm of flat.slice(0, 300)) {
+        const clean = sanitizeBrowserUrl(bm.url, appHosts);
+        if (!clean) continue;
+        const app = byCanon.get(canonicalUrl(clean.url)) || byHost.get(clean.host);
+        upsert(clean.url, clean.host, bm.title, 4, nowISO, { isRoot: clean.isRoot, isBookmark: true, app });
+      }
+    }
   } catch {
     return [];
   }
+
+  const now = Date.now();
+  return Array.from(agg.values())
+    .map((item) => {
+      const ageDays = Math.max(0, now - Date.parse(item.entry.lastVisitedAt || "")) / 86400000;
+      const score =
+        Math.log2(item.entry.visitCount + 1) * 14 +
+        24 / (1 + ageDays / 14) +
+        (item.isApp ? 30 : 0) +
+        (item.isRoot ? 10 : 0) +
+        (item.isBookmark ? 12 : 0);
+      return { entry: item.entry, score };
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 250)
+    .map((x) => x.entry);
+}
+
+export async function syncBrowserHistory(
+  apps: AppItem[],
+  currentHistory: HistoryEntry[],
+  force = false
+): Promise<{ merged: HistoryEntry[]; collected: number; syncedRemote: number | null }> {
+  const collected = await collectBrowserTopSites(apps);
+  if (collected.length === 0) {
+    return { merged: currentHistory, collected: 0, syncedRemote: null };
+  }
+
+  const merged = mergeHistory(currentHistory, collected);
+  saveLocalHistory(merged);
+
+  const cfg = loadExtensionConfig();
+  if (!cfg.serverUrl || cfg.syncHistoryToServer === false) {
+    return { merged, collected: collected.length, syncedRemote: null };
+  }
+
+  let lastSyncAt = 0;
+  try {
+    lastSyncAt = Number(localStorage.getItem(HISTORY_SYNC_AT_KEY) || "0");
+  } catch {}
+  if (!force && Date.now() - lastSyncAt < HISTORY_SYNC_INTERVAL_MS) {
+    return { merged, collected: collected.length, syncedRemote: null };
+  }
+
+  const syncedRemote = await syncHistoryBatch(collected);
+  if (syncedRemote !== null) {
+    try {
+      localStorage.setItem(HISTORY_SYNC_AT_KEY, String(Date.now()));
+    } catch {}
+  }
+  return { merged, collected: collected.length, syncedRemote };
 }
 
 export async function searchBrowserHistory(query: string): Promise<HistoryEntry[]> {
   const api = extApi();
   if (!isExtensionContext() || !api) return [];
   if (!loadExtensionConfig().browserHistoryEnabled) return [];
-  const results: HistoryEntry[] = [];
+  const qLower = query.trim().toLowerCase();
+  const results: Array<{ entry: HistoryEntry; score: number }> = [];
   const seen = new Set<string>();
+  const now = Date.now();
 
   try {
     if (api.history) {
-      const items = await api.history.search({ text: query, maxResults: 12, startTime: 0 });
+      const items = await api.history.search({ text: query, maxResults: 40, startTime: 0 });
       for (const it of items) {
         if (!it.url || !/^https?:\/\//i.test(it.url) || isSearchResultUrl(it.url)) continue;
         const key = canonicalUrl(it.url);
         if (seen.has(key)) continue;
         seen.add(key);
         const host = hostOfUrl(it.url);
+        const cleanHost = host.replace(/^www\./, "");
+        const count = it.visitCount || 1;
+        const lastISO = it.lastVisitTime ? new Date(it.lastVisitTime).toISOString() : new Date().toISOString();
+        const ageDays = Math.max(0, now - (it.lastVisitTime || now)) / 86400000;
+        const score =
+          (cleanHost.startsWith(qLower) ? 40 : 0) +
+          Math.log2(count + 1) * 10 +
+          18 / (1 + ageDays / 10);
         results.push({
-          url: it.url,
-          title: it.title || host || it.url,
-          host,
-          visitCount: it.visitCount || 1,
-          lastVisitedAt: it.lastVisitTime ? new Date(it.lastVisitTime).toISOString() : new Date().toISOString(),
+          entry: {
+            url: it.url,
+            title: it.title || host || it.url,
+            host,
+            visitCount: count,
+            lastVisitedAt: lastISO,
+          },
+          score,
         });
-        if (results.length >= 6) break;
       }
     }
     if (api.bookmarks) {
       const bms = await api.bookmarks.search(query);
-      for (const bm of bms.slice(0, 6)) {
+      for (const bm of bms.slice(0, 10)) {
         if (!bm.url || !/^https?:\/\//i.test(bm.url) || isSearchResultUrl(bm.url)) continue;
         const key = canonicalUrl(bm.url);
         if (seen.has(key)) continue;
         seen.add(key);
         const host = hostOfUrl(bm.url);
         results.push({
-          url: bm.url,
-          title: bm.title || host || bm.url,
-          host,
-          visitCount: 2,
-          lastVisitedAt: new Date().toISOString(),
+          entry: {
+            url: bm.url,
+            title: bm.title || host || bm.url,
+            host,
+            visitCount: 3,
+            lastVisitedAt: new Date().toISOString(),
+          },
+          score: 25,
         });
       }
     }
   } catch {
     // Permission not granted or unsupported API
   }
-  return results;
+  return results
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6)
+    .map((x) => x.entry);
 }

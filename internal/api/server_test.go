@@ -117,6 +117,53 @@ func TestStateETagPrefsAndHistory(t *testing.T) {
 		t.Fatalf("expected omitted dockRecentCount to default to -1, got %d", savedPrefs.DockRecentCount)
 	}
 
+	// Batch history sync + idempotent count merge + clear
+	syncBody := []byte(`{"entries":[{"url":"https://github.com","title":"GitHub","host":"github.com","visitCount":42,"lastVisitedAt":"2026-12-23T05:00:00Z"},{"url":"https://news.ycombinator.com","title":"Hacker News","host":"news.ycombinator.com","visitCount":15,"lastVisitedAt":"2026-12-23T04:00:00Z"}]}`)
+	recSync := httptest.NewRecorder()
+	h.ServeHTTP(recSync, httptest.NewRequest(http.MethodPost, "/api/history/sync", bytes.NewReader(syncBody)))
+	if recSync.Code != http.StatusOK {
+		t.Fatalf("expected 200 history sync, got %d: %s", recSync.Code, recSync.Body.String())
+	}
+	var syncResp struct {
+		Synced int `json:"synced"`
+	}
+	if err := json.Unmarshal(recSync.Body.Bytes(), &syncResp); err != nil || syncResp.Synced != 2 {
+		t.Fatalf("unexpected sync response: %+v err=%v", syncResp, err)
+	}
+
+	// Re-syncing lower visitCount must keep the higher count (idempotent)
+	recSync2 := httptest.NewRecorder()
+	h.ServeHTTP(recSync2, httptest.NewRequest(http.MethodPost, "/api/history/sync", bytes.NewReader([]byte(`{"entries":[{"url":"https://github.com","title":"GitHub","visitCount":5}]}`))))
+	if recSync2.Code != http.StatusOK {
+		t.Fatalf("expected 200 second sync, got %d", recSync2.Code)
+	}
+	histAfter, err := st.ListHistory(context.Background(), "default", 10)
+	if err != nil {
+		t.Fatalf("list history: %v", err)
+	}
+	foundGH := false
+	for _, entry := range histAfter {
+		if entry.URL == "https://github.com" {
+			foundGH = true
+			if entry.VisitCount != 42 {
+				t.Fatalf("expected idempotent visitCount 42, got %d", entry.VisitCount)
+			}
+		}
+	}
+	if !foundGH {
+		t.Fatalf("expected github.com in synced history")
+	}
+
+	recClear := httptest.NewRecorder()
+	h.ServeHTTP(recClear, httptest.NewRequest(http.MethodDelete, "/api/history", nil))
+	if recClear.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 clear history, got %d", recClear.Code)
+	}
+	histCleared, _ := st.ListHistory(context.Background(), "default", 10)
+	if len(histCleared) != 0 {
+		t.Fatalf("expected 0 history entries after clear, got %d", len(histCleared))
+	}
+
 	// Notes plugin disabled by default
 	if state.Config.NotesEnabled {
 		t.Fatalf("expected notesEnabled false when no notes plugin configured")

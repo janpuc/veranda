@@ -150,6 +150,8 @@ func (s *Server) Handler() http.Handler {
 	mux.Handle("GET /api/state.json", s.auth.RequireAuth(http.HandlerFunc(s.handleState)))
 	mux.Handle("PUT /api/prefs", s.auth.RequireAuth(http.HandlerFunc(s.handleSavePrefs)))
 	mux.Handle("POST /api/history", s.auth.RequireAuth(http.HandlerFunc(s.handleRecordVisit)))
+	mux.Handle("POST /api/history/sync", s.auth.RequireAuth(http.HandlerFunc(s.handleSyncHistory)))
+	mux.Handle("DELETE /api/history", s.auth.RequireAuth(http.HandlerFunc(s.handleClearHistory)))
 
 	mux.Handle("GET /api/tokens", s.auth.RequireAuth(http.HandlerFunc(s.handleListTokens)))
 	mux.Handle("POST /api/tokens", s.auth.RequireAuth(http.HandlerFunc(s.handleCreateToken)))
@@ -194,7 +196,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	bangs := buildBangs(apps, s.cfg.Bangs, prefs.CustomBangs)
 	walls := append(bundledWallpapers(), s.plugins.Wallpapers()...)
 
-	history, err := s.store.ListHistory(r.Context(), user.ID, 120)
+	history, err := s.store.ListHistory(r.Context(), user.ID, 300)
 	if err != nil {
 		history = []model.HistoryEntry{}
 	}
@@ -309,6 +311,32 @@ func (s *Server) handleRecordVisit(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := s.store.RecordVisit(r.Context(), user.ID, entry); err != nil {
 		writeError(w, http.StatusInternalServerError, "failed recording visit")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleSyncHistory(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	var body struct {
+		Entries []model.HistoryEntry `json:"entries"`
+	}
+	if err := decodeJSON(r, 512*1024, &body); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid history sync payload")
+		return
+	}
+	synced, err := s.store.SyncHistory(r.Context(), user.ID, body.Entries)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed syncing history")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"synced": synced})
+}
+
+func (s *Server) handleClearHistory(w http.ResponseWriter, r *http.Request) {
+	user := auth.UserFromContext(r.Context())
+	if err := s.store.ClearHistory(r.Context(), user.ID); err != nil {
+		writeError(w, http.StatusInternalServerError, "failed clearing history")
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

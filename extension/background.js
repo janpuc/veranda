@@ -11,6 +11,15 @@ const SAFARI_ENGINE_FILTERS = {
   google: "^https://(?:www\\.|m\\.)?google\\.[a-z.]+/search\\?(?:.*&)?q=([^&]+)(?:&.*)?$",
 };
 
+const AUTH_HOST_RE = /^(?:accounts\.google\.com|login\.microsoftonline\.com|login\.live\.com|auth\.|id\.|sso\.|oauth\.)/i;
+const AUTH_PATH_RE = /\/(?:oauth2?|auth|login|signin|sign-in|logout|callback|sso|authorize|saml|oidc)(?:\/|$)/i;
+const SENSITIVE_PARAM_RE = /^(?:token|access_token|id_token|code|state|secret|password|passwd|key|api_key|session|sid|sig|auth)$/i;
+
+let cachedCfg = null;
+const pendingVisits = new Map();
+let flushTimer = null;
+let historyListenerAttached = false;
+
 api.action.onClicked.addListener(() => {
   api.tabs.create({ url: api.runtime.getURL("index.html") });
 });
@@ -33,7 +42,93 @@ function normalizeServerUrl(raw) {
   return cleaned;
 }
 
+function sanitizeVisitedRoot(rawUrl, rawTitle) {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    const host = u.hostname.toLowerCase();
+    if (!host || host === "localhost" || host === "127.0.0.1" || host === "[::1]") return null;
+    const path = u.pathname.toLowerCase();
+    const hasQ = u.searchParams.has("q") || u.searchParams.has("query") || u.searchParams.has("p");
+    if (hasQ && (path === "/search" || path === "/search/" || path === "/go" || path === "/results" || host.startsWith("search.") || (host.includes("duckduckgo.com") && path === "/"))) {
+      return null;
+    }
+    if (AUTH_HOST_RE.test(host) || AUTH_PATH_RE.test(u.pathname)) return null;
+    for (const k of u.searchParams.keys()) {
+      if (SENSITIVE_PARAM_RE.test(k)) return null;
+    }
+    const rootUrl = `${u.protocol.toLowerCase()}//${u.host.toLowerCase()}`;
+    const isRoot = !u.pathname || u.pathname === "/";
+    const title = isRoot && rawTitle ? String(rawTitle).trim().slice(0, 72) : host.replace(/^www\./, "");
+    return {
+      url: rootUrl,
+      host,
+      title: title || host.replace(/^www\./, ""),
+      visitCount: 1,
+      lastVisitedAt: new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function flushPendingVisits() {
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
+  if (pendingVisits.size === 0) return;
+  const cfg = cachedCfg || (await api.storage.local.get(SEARCH_CFG_KEY))?.[SEARCH_CFG_KEY];
+  const serverUrl = normalizeServerUrl(cfg?.serverUrl);
+  if (!serverUrl || !cfg?.browserHistoryEnabled || cfg?.syncHistoryToServer === false) {
+    pendingVisits.clear();
+    return;
+  }
+  const entries = Array.from(pendingVisits.values());
+  pendingVisits.clear();
+
+  const headers = { "Content-Type": "application/json" };
+  const tok = String(cfg?.token || "").trim();
+  if (tok) headers["Authorization"] = `Bearer ${tok}`;
+  try {
+    await fetch(`${serverUrl}/api/history/sync`, {
+      method: "POST",
+      headers,
+      credentials: "omit",
+      body: JSON.stringify({ entries }),
+    });
+  } catch {
+    // Ignore transient network errors
+  }
+}
+
+function attachHistoryListener() {
+  if (historyListenerAttached || !api.history?.onVisited) return;
+  try {
+    api.history.onVisited.addListener((item) => {
+      if (!cachedCfg?.browserHistoryEnabled || cachedCfg?.syncHistoryToServer === false) return;
+      if (!normalizeServerUrl(cachedCfg?.serverUrl) || !item?.url) return;
+      const entry = sanitizeVisitedRoot(item.url, item.title);
+      if (!entry) return;
+      const prev = pendingVisits.get(entry.url);
+      entry.visitCount = Math.max(prev?.visitCount || 0, Number(item.visitCount) || 1);
+      pendingVisits.set(entry.url, entry);
+
+      if (pendingVisits.size >= 8) {
+        void flushPendingVisits();
+      } else if (!flushTimer) {
+        flushTimer = setTimeout(() => void flushPendingVisits(), 45000);
+      }
+    });
+    historyListenerAttached = true;
+  } catch {
+    // History permission not granted yet
+  }
+}
+
 async function syncSearchRules(cfg) {
+  cachedCfg = cfg || null;
+  attachHistoryListener();
   if (!api.declarativeNetRequest?.updateDynamicRules) return;
 
   const serverUrl = normalizeServerUrl(cfg?.serverUrl);
@@ -175,6 +270,12 @@ api.runtime.onInstalled.addListener(() => {
 api.runtime.onStartup.addListener(() => {
   void syncFromStorage();
 });
+
+if (api.permissions?.onAdded) {
+  api.permissions.onAdded.addListener(() => {
+    attachHistoryListener();
+  });
+}
 
 api.storage.onChanged.addListener((changes, areaName) => {
   if (areaName === "local" && changes[SEARCH_CFG_KEY]) {

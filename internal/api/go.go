@@ -154,6 +154,17 @@ func (s *Server) handleGoSuggest(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 		}
+		if hist, err := s.store.ListHistory(r.Context(), user.ID, 200); err == nil {
+			for _, h := range hist {
+				host := strings.TrimPrefix(strings.ToLower(h.Host), "www.")
+				if host != "" && strings.HasPrefix(host, lowerQ) {
+					add(host)
+					if len(suggestions) >= 6 {
+						break
+					}
+				}
+			}
+		}
 	}
 
 	if suggestTmpl := s.effectiveSuggestURL(); suggestTmpl != "" {

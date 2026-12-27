@@ -104,6 +104,75 @@ select {
   display: none !important;
 }
 
+/* --- Subtle Top Navigation Progress & Launch Feedback --- */
+
+.nav-progress {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 2.5px;
+  z-index: 90;
+  pointer-events: none;
+  opacity: 0;
+  transform-origin: left center;
+  transform: scaleX(0);
+  background: linear-gradient(90deg, transparent 0%, var(--accent) 45%, rgba(255, 255, 255, 0.92) 100%);
+  box-shadow: 0 0 12px var(--accent);
+  transition: opacity 0.16s ease, transform 2.4s cubic-bezier(0.12, 0.78, 0.25, 1);
+}
+
+.nav-progress.active {
+  opacity: 1;
+  transform: scaleX(0.86);
+}
+
+@keyframes veranda-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes veranda-launch-pulse {
+  0%, 100% {
+    opacity: 0.96;
+  }
+  50% {
+    opacity: 0.54;
+  }
+}
+
+.command-bar.loading {
+  border-color: var(--glass-border-strong);
+}
+
+.command-prefix.spinning {
+  color: transparent;
+  position: relative;
+}
+
+.command-prefix.spinning svg {
+  opacity: 0;
+}
+
+.command-prefix.spinning::after {
+  content: "";
+  position: absolute;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--glass-border-strong);
+  border-top-color: var(--accent);
+  animation: veranda-spin 0.65s linear infinite;
+}
+
+.dock-item.launching,
+.app-card.launching {
+  background: var(--surface-hover);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  animation: veranda-launch-pulse 0.95s ease-in-out infinite;
+}
+
 /* --- Photographic Depth Scene + Image-Anchored Apple Lock-Screen Clock --- */
 
 .scene {

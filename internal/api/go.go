@@ -70,7 +70,7 @@ func (s *Server) handleGo(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(rawQuery, "!") {
 		bangs := s.bangsForUser(r.Context(), user)
 		if target, b, ok := resolveBangURL(rawQuery, bangs); ok {
-			if user != nil && b.Source == "app" {
+			if user != nil && b.Source == "app" && r.URL.Query().Get("notrack") != "1" {
 				_ = s.store.RecordVisit(r.Context(), user.ID, model.HistoryEntry{
 					URL:     target,
 					AppID:   b.AppID,

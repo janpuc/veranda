@@ -27,9 +27,23 @@ function swPrecachePlugin(): Plugin {
   };
 }
 
+function stripLegacyWoffPlugin(): Plugin {
+  return {
+    name: "veranda-strip-legacy-woff",
+    enforce: "pre",
+    transform(code, id) {
+      const cleanId = id.split("?")[0];
+      if (cleanId.includes("@fontsource") && cleanId.endsWith(".css")) {
+        return code.replace(/,\s*url\([^)]+\.woff\)\s*format\(['"]woff['"]\)/g, "");
+      }
+      return null;
+    },
+  };
+}
+
 export default defineConfig({
   base: "./",
-  plugins: [swPrecachePlugin()],
+  plugins: [stripLegacyWoffPlugin(), swPrecachePlugin()],
   build: {
     outDir: "dist",
     emptyOutDir: true,

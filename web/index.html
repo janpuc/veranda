@@ -30,6 +30,7 @@
     <script src="./boot.js"></script>
   </head>
   <body>
+    <div id="nav-progress" class="nav-progress" aria-hidden="true"></div>
     <div id="scene" class="scene" aria-hidden="true">
       <img id="scene-bg" class="scene-layer scene-bg" alt="" decoding="sync" />
       <div class="scene-vignette"></div>
@@ -102,6 +103,7 @@
             id="command-input"
             class="command-input"
             type="search"
+            autofocus
             enterkeyhint="go"
             spellcheck="false"
             placeholder="Search, type a URL, or !bang"

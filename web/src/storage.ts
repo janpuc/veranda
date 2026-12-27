@@ -33,6 +33,15 @@ export function isExtensionContext(): boolean {
   );
 }
 
+export function isPrivateContext(): boolean {
+  if (!isExtensionContext()) return false;
+  const g = globalThis as unknown as {
+    browser?: { extension?: { inIncognitoContext?: boolean } };
+    chrome?: { extension?: { inIncognitoContext?: boolean } };
+  };
+  return Boolean((g.browser || g.chrome)?.extension?.inIncognitoContext);
+}
+
 export function loadCachedState(): VerandaState {
   const fallback = defaultState();
   try {

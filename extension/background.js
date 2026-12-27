@@ -106,6 +106,7 @@ function attachHistoryListener() {
   if (historyListenerAttached || !api.history?.onVisited) return;
   try {
     api.history.onVisited.addListener((item) => {
+      if (api.extension?.inIncognitoContext) return;
       if (!cachedCfg?.browserHistoryEnabled || cachedCfg?.syncHistoryToServer === false) return;
       if (!normalizeServerUrl(cachedCfg?.serverUrl) || !item?.url) return;
       const entry = sanitizeVisitedRoot(item.url, item.title);
@@ -140,6 +141,7 @@ async function syncSearchRules(cfg) {
 
   const base = serverUrl ? escapeSub(serverUrl) : "";
   const tokenSuffix = token ? `&token=${escapeSub(encodeURIComponent(token))}` : "";
+  const noTrackSuffix = api.extension?.inIncognitoContext ? "&notrack=1" : "";
   const localGo = escapeSub(api.runtime.getURL("go.html"));
 
   if (serverUrl) {
@@ -150,7 +152,7 @@ async function syncSearchRules(cfg) {
       action: {
         type: "redirect",
         redirect: {
-          regexSubstitution: `${base}/go?\\1${tokenSuffix}`,
+          regexSubstitution: `${base}/go?\\1${tokenSuffix}${noTrackSuffix}`,
         },
       },
       condition: {
@@ -283,12 +285,16 @@ api.storage.onChanged.addListener((changes, areaName) => {
   }
 });
 
-api.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+api.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === "veranda:syncSearchRules") {
     void syncSearchRules(msg).then(() => sendResponse?.({ ok: true }));
     return true;
   }
   if (msg?.type === "veranda:recordVisit") {
+    if (sender?.tab?.incognito || api.extension?.inIncognitoContext) {
+      sendResponse?.({ ok: true });
+      return false;
+    }
     const serverUrl = normalizeServerUrl(msg.serverUrl);
     if (serverUrl && msg.entry) {
       const headers = { "Content-Type": "application/json" };

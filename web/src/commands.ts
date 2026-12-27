@@ -154,6 +154,13 @@ export function filterApps(query: string, apps: AppItem[]): Array<{ app: AppItem
     .slice(0, 6);
 }
 
+function isRootUrlString(raw: string): boolean {
+  const schemeEnd = raw.indexOf("://");
+  if (schemeEnd === -1) return false;
+  const slashIdx = raw.indexOf("/", schemeEnd + 3);
+  return slashIdx === -1 || slashIdx === raw.length - 1;
+}
+
 export function rankHistory(query: string, entries: HistoryEntry[]): Array<{ entry: HistoryEntry; score: number }> {
   const q = query.trim().toLowerCase();
   if (!q) return [];
@@ -174,12 +181,7 @@ export function rankHistory(query: string, entries: HistoryEntry[]): Array<{ ent
       if (cleanHost.startsWith(q)) bonus += 28;
       else if (cleanHost.split(".").some((part) => part.startsWith(q))) bonus += 16;
 
-      if (!hasSlash) {
-        try {
-          const p = new URL(entry.url).pathname;
-          if (!p || p === "/") bonus += 14;
-        } catch {}
-      }
+      if (!hasSlash && isRootUrlString(entry.url || "")) bonus += 14;
 
       const ageMs = Math.max(0, now - Date.parse(entry.lastVisitedAt || ""));
       const ageDays = ageMs / 86400000;

@@ -1,17 +1,19 @@
 package api
 
 import (
+	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"io"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"sync/atomic"
-	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -68,6 +70,30 @@ type Metrics struct {
 	AppsDiscovered prometheus.Gauge
 	StateRequests  prometheus.Counter
 	AIAskRequests  prometheus.Counter
+}
+
+var gzipPool = sync.Pool{
+	New: func() any {
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+		return w
+	},
+}
+
+func writeMaybeGzip(w http.ResponseWriter, r *http.Request, status int, contentType string, data []byte) {
+	w.Header().Set("Content-Type", contentType)
+	if len(data) >= 512 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		w.Header().Set("Content-Encoding", "gzip")
+		w.Header().Add("Vary", "Accept-Encoding")
+		w.WriteHeader(status)
+		gz := gzipPool.Get().(*gzip.Writer)
+		gz.Reset(w)
+		_, _ = gz.Write(data)
+		_ = gz.Close()
+		gzipPool.Put(gz)
+		return
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
 }
 
 type Server struct {
@@ -202,8 +228,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 	}
 
 	state := StateResponse{
-		Version:     3,
-		GeneratedAt: time.Now().UTC().Format(time.RFC3339),
+		Version: 3,
 		User: StateUser{
 			ID:            user.ID,
 			Name:          user.Name,
@@ -236,10 +261,12 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		Prefs:        prefs,
 	}
 
-	etagState := state
-	etagState.GeneratedAt = ""
-	etagBytes, _ := json.Marshal(etagState)
-	sum := sha256.Sum256(etagBytes)
+	payload, err := json.Marshal(state)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "failed encoding state")
+		return
+	}
+	sum := sha256.Sum256(payload)
 	etag := `"` + hex.EncodeToString(sum[:12]) + `"`
 
 	w.Header().Set("ETag", etag)
@@ -249,7 +276,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, state)
+	writeMaybeGzip(w, r, http.StatusOK, "application/json; charset=utf-8", payload)
 }
 
 func (s *Server) resolvedApps(prefs model.Prefs) []model.App {
@@ -534,6 +561,18 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	default:
 		w.Header().Set("Cache-Control", "public, max-age=3600")
+	}
+
+	ext := strings.ToLower(path.Ext(cleanPath))
+	if (ext == ".js" || ext == ".css" || ext == ".svg" || ext == ".html") && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		if data, err := io.ReadAll(f); err == nil {
+			ct := mime.TypeByExtension(ext)
+			if ct == "" {
+				ct = http.DetectContentType(data)
+			}
+			writeMaybeGzip(w, r, http.StatusOK, ct, data)
+			return
+		}
 	}
 
 	if rs, ok := f.(io.ReadSeeker); ok {

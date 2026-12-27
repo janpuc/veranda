@@ -128,6 +128,7 @@ const CLOCK_FONT_METRICS: Record<ClockStyle, { capRatio: number; baselineRatio: 
 
 // --- DOM References ---
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const elNavProgress = byId<HTMLElement>("nav-progress");
 const elSceneBg = byId<HTMLImageElement>("scene-bg");
 const elSceneFg = byId<HTMLImageElement>("scene-fg");
 const elClockWrap = byId<HTMLElement>("clock-wrap");
@@ -177,6 +178,9 @@ renderAll();
 startClockTicker();
 bindEvents();
 handleInitialQueryParams();
+focusCommandInput();
+requestAnimationFrame(() => focusCommandInput());
+window.setTimeout(() => focusCommandInput(), 120);
 
 // --- Background Hydration ---
 if (isExtensionContext()) {
@@ -653,14 +657,21 @@ function renderDock(): void {
     if (showLabels) a.title = app.bang ? `${app.name} (!${app.bang})` : app.name;
 
     a.addEventListener("pointerenter", (ev) => {
+      warmOrigin(app.url);
       if (ev.pointerType === "mouse" || ev.pointerType === "pen") showDockTooltip(a, app);
     });
     a.addEventListener("pointerleave", hideDockTooltip);
-    a.addEventListener("focus", () => showDockTooltip(a, app));
+    a.addEventListener("focus", () => {
+      warmOrigin(app.url);
+      showDockTooltip(a, app);
+    });
     a.addEventListener("blur", hideDockTooltip);
-    a.addEventListener("click", () => {
+    a.addEventListener("click", (ev) => {
       hideDockTooltip();
       trackLaunch({ url: app.url, appId: app.id, title: app.name, iconUrl: app.iconUrl });
+      if (ev.button === 0 && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey) {
+        beginNavigation(a);
+      }
     });
     a.addEventListener("auxclick", (ev) => {
       if (ev.button === 1) {
@@ -704,9 +715,84 @@ function trackLaunch(info: { url: string; appId?: string; title?: string; iconUr
   renderDock();
 }
 
+const warmedOrigins = new Set<string>();
+let navClearTimer: number | null = null;
+let launchingEl: HTMLElement | null = null;
+
+function warmOrigin(rawUrl: string): void {
+  try {
+    const u = new URL(rawUrl);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return;
+    if (warmedOrigins.has(u.origin)) return;
+    if (warmedOrigins.size >= 10) return;
+    warmedOrigins.add(u.origin);
+    const link = document.createElement("link");
+    link.rel = "preconnect";
+    link.href = u.origin;
+    document.head.append(link);
+  } catch {
+    // Ignore invalid URLs
+  }
+}
+
+function beginNavigation(triggerEl?: HTMLElement): void {
+  clearNavigation();
+  elNavProgress.classList.remove("active");
+  void elNavProgress.offsetWidth;
+  elNavProgress.classList.add("active");
+  if (triggerEl) {
+    launchingEl = triggerEl;
+    triggerEl.classList.add("launching");
+  } else {
+    elCmdForm.classList.add("loading");
+    elCmdPrefix.classList.add("spinning");
+  }
+  navClearTimer = window.setTimeout(clearNavigation, 12000);
+}
+
+function clearNavigation(): void {
+  if (navClearTimer !== null) {
+    window.clearTimeout(navClearTimer);
+    navClearTimer = null;
+  }
+  elNavProgress.classList.remove("active");
+  elCmdForm.classList.remove("loading");
+  elCmdPrefix.classList.remove("spinning");
+  if (launchingEl) {
+    launchingEl.classList.remove("launching");
+    launchingEl = null;
+  }
+}
+
+function isDesktopPointer(): boolean {
+  return typeof window.matchMedia === "function" && window.matchMedia("(pointer: fine)").matches;
+}
+
+function focusCommandInput(force = false): void {
+  if (activeSheet) return;
+  if (!force && !isDesktopPointer()) return;
+  const active = document.activeElement;
+  if (
+    active &&
+    active !== document.body &&
+    active !== document.documentElement &&
+    active !== elCmdInput &&
+    /^(input|textarea|select)$/i.test(active.tagName)
+  ) {
+    return;
+  }
+  elCmdInput.focus({ preventScroll: true });
+}
+
 function openDestination(info: { url: string; appId?: string; title?: string; iconUrl?: string }): void {
   trackLaunch(info);
+  beginNavigation();
   window.location.href = info.url;
+}
+
+function navigateSearch(url: string): void {
+  beginNavigation();
+  window.location.href = url;
 }
 
 // --- Background Sync & Preferences ---
@@ -1020,7 +1106,7 @@ function updateCommandUI(): void {
     badge: "Search",
     glyph: "⌕",
     run: () => {
-      window.location.href = buildSearchURL(state.config.searchUrl, trimmed);
+      navigateSearch(buildSearchURL(state.config.searchUrl, trimmed));
     },
   });
 
@@ -1173,7 +1259,7 @@ function renderBangDirectory(trimmed: string): void {
       badge: "Search",
       glyph: "⌕",
       run: () => {
-        window.location.href = buildSearchURL(state.config.searchUrl, trimmed);
+        navigateSearch(buildSearchURL(state.config.searchUrl, trimmed));
       },
     });
   } else {
@@ -1235,6 +1321,8 @@ function renderSuggestions(): void {
     if (commandPopover === "suggestions") setCommandPopover("none");
     return;
   }
+  const active = currentSuggestions[selectedSuggestionIndex];
+  if (active?.faviconForUrl) warmOrigin(active.faviconForUrl);
   setCommandPopover("suggestions");
   elCmdPanel.innerHTML = "";
   const allApps = state.apps || [];
@@ -1332,7 +1420,7 @@ async function handleCommandSubmit(e: Event): Promise<void> {
     openDestination({ url: direct.url, title: direct.display });
     return;
   }
-  window.location.href = buildSearchURL(state.config.searchUrl, trimmed);
+  navigateSearch(buildSearchURL(state.config.searchUrl, trimmed));
 }
 
 async function runAIAsk(query: string, forceRequest = false): Promise<void> {
@@ -1436,6 +1524,8 @@ function openAppsSheetContent(): void {
     profileCount: availableProfiles().length,
     apps: appsForProfile(prof.id),
     onTrackLaunch: trackLaunch,
+    onNavigateStart: beginNavigation,
+    onWarmOrigin: warmOrigin,
     onSetOverride: (appId, patch) => {
       const prev = state.prefs.appOverrides?.[appId] || {};
       updatePrefs({ appOverrides: { ...(state.prefs.appOverrides || {}), [appId]: { ...prev, ...patch } } });
@@ -1515,6 +1605,7 @@ function closeSheet(): void {
   elSheet.classList.add("hidden");
   elSheetHeaderActions.innerHTML = "";
   elSheetBody.innerHTML = "";
+  focusCommandInput();
 }
 
 function showToast(msg: string): void {
@@ -1601,6 +1692,7 @@ function bindEvents(): void {
 
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
+      clearNavigation();
       if (activeSheet) closeSheet();
       else if (profileMenuOpen) {
         profileMenuOpen = false;
@@ -1613,7 +1705,20 @@ function bindEvents(): void {
     if (activeSheet || e.metaKey || e.ctrlKey || e.altKey) return;
     const tag = (document.activeElement?.tagName || "").toLowerCase();
     if (tag === "input" || tag === "textarea" || tag === "select") return;
-    if (e.key.length === 1) elCmdInput.focus();
+    if (e.key.length === 1) elCmdInput.focus({ preventScroll: true });
+  });
+
+  // Global paste into command bar when no sheet or other input is focused
+  document.addEventListener("paste", (e) => {
+    if (activeSheet) return;
+    const tag = (document.activeElement?.tagName || "").toLowerCase();
+    if (tag === "input" || tag === "textarea" || tag === "select") return;
+    const pasted = e.clipboardData?.getData("text");
+    if (!pasted) return;
+    e.preventDefault();
+    elCmdInput.focus({ preventScroll: true });
+    elCmdInput.value = pasted.trim();
+    updateCommandUI();
   });
 
   // Block iOS Safari pinch-zoom gestures on the locked canvas
@@ -1627,14 +1732,30 @@ function bindEvents(): void {
     { passive: false }
   );
 
+  let resizeRaf: number | null = null;
+  let lastViewportWidth = window.innerWidth;
   window.addEventListener("online", () => void syncFromServer());
   window.addEventListener("resize", () => {
-    renderDock();
-    void renderWallpaper();
+    if (resizeRaf !== null) return;
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = null;
+      if (window.innerWidth !== lastViewportWidth) {
+        lastViewportWidth = window.innerWidth;
+        renderDock();
+      }
+      void renderWallpaper();
+    });
+  });
+  window.addEventListener("focus", () => focusCommandInput());
+  window.addEventListener("pageshow", () => {
+    clearNavigation();
+    focusCommandInput();
   });
   document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
+      clearNavigation();
       renderClockAndDate();
+      focusCommandInput();
       void syncFromServer();
     }
   });

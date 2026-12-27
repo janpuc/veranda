@@ -25,6 +25,7 @@ import (
 
 type goTestEnv struct {
 	handler       http.Handler
+	store         *store.Store
 	sessionCookie *http.Cookie
 	apiToken      string
 	savedURL      *atomic.Value
@@ -133,6 +134,7 @@ func setupGoTestEnv(t *testing.T) *goTestEnv {
 	srv := NewServer(cfg, logger, st, authMgr, disc, iconCache, plugMgr, memFS)
 	return &goTestEnv{
 		handler:       srv.Handler(),
+		store:         st,
 		sessionCookie: authMgr.SessionCookie(sid),
 		apiToken:      apiToken,
 		savedURL:      &savedURL,
@@ -221,6 +223,22 @@ func TestGoRedirectsAndAuthRules(t *testing.T) {
 	env.handler.ServeHTTP(rec, reqAskNoSpace)
 	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/?ask=rebase" {
 		t.Fatalf("?ask without space redirect with auth: got %d -> %q", rec.Code, rec.Header().Get("Location"))
+	}
+
+	// Private /go with notrack=1 must not record visit in history
+	if err := env.store.ClearHistory(context.Background(), "u-go"); err != nil {
+		t.Fatalf("clear history: %v", err)
+	}
+	reqNoTrack := httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("!k")+"&notrack=1", nil)
+	reqNoTrack.AddCookie(env.sessionCookie)
+	rec = httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, reqNoTrack)
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "https://keep.example.com" {
+		t.Fatalf("notrack redirect: got %d -> %q", rec.Code, rec.Header().Get("Location"))
+	}
+	histNoTrack, err := env.store.ListHistory(context.Background(), "u-go", 10)
+	if err != nil || len(histNoTrack) != 0 {
+		t.Fatalf("expected 0 visits recorded with notrack=1, got %+v err=%v", histNoTrack, err)
 	}
 
 	reqSave := httptest.NewRequest(http.MethodGet, "/go?q="+url.QueryEscape("!save https://example.org/article"), nil)

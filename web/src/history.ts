@@ -1,5 +1,5 @@
 import { recordVisitRemote, resolveApiUrl, syncHistoryBatch } from "./api";
-import { isExtensionContext, loadExtensionConfig } from "./storage";
+import { isExtensionContext, isPrivateContext, loadExtensionConfig } from "./storage";
 import type { AppItem, HistoryEntry } from "./types";
 
 const LOCAL_HISTORY_KEY = "veranda.history.v2";
@@ -183,6 +183,7 @@ export function recordVisit(
   current: HistoryEntry[],
   input: { url: string; appId?: string; title?: string; iconUrl?: string }
 ): HistoryEntry[] {
+  if (isPrivateContext()) return current;
   let host = "";
   try {
     host = new URL(input.url).hostname;
@@ -389,6 +390,9 @@ export async function syncBrowserHistory(
   currentHistory: HistoryEntry[],
   force = false
 ): Promise<{ merged: HistoryEntry[]; collected: number; syncedRemote: number | null }> {
+  if (isPrivateContext()) {
+    return { merged: currentHistory, collected: 0, syncedRemote: null };
+  }
   const collected = await collectBrowserTopSites(apps);
   if (collected.length === 0) {
     return { merged: currentHistory, collected: 0, syncedRemote: null };

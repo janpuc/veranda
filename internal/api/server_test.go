@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
@@ -89,6 +90,24 @@ func TestStateETagPrefsAndHistory(t *testing.T) {
 	if state.Config.DockMaxPinned != 8 || state.Config.DockRecentCount != 3 {
 		t.Fatalf("unexpected dock config: %+v", state.Config)
 	}
+
+	// Gzipped state response
+	reqGz := httptest.NewRequest(http.MethodGet, "/api/state.json", nil)
+	reqGz.Header.Set("Accept-Encoding", "gzip")
+	recGz := httptest.NewRecorder()
+	h.ServeHTTP(recGz, reqGz)
+	if recGz.Code != http.StatusOK || recGz.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("expected gzipped 200 state, got %d encoding=%q", recGz.Code, recGz.Header().Get("Content-Encoding"))
+	}
+	gzr, err := gzip.NewReader(recGz.Body)
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	var gzState StateResponse
+	if err := json.NewDecoder(gzr).Decode(&gzState); err != nil || len(gzState.Apps) == 0 {
+		t.Fatalf("decode gzipped state: %v apps=%d", err, len(gzState.Apps))
+	}
+	_ = gzr.Close()
 
 	// Conditional 304
 	req304 := httptest.NewRequest(http.MethodGet, "/api/state.json", nil)

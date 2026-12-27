@@ -16,6 +16,8 @@ export interface AppsSheetDeps {
   profileCount: number;
   apps: AppItem[];
   onTrackLaunch: (info: { url: string; appId: string; title: string; iconUrl: string }) => void;
+  onNavigateStart: (triggerEl: HTMLElement) => void;
+  onWarmOrigin: (url: string) => void;
   onSetOverride: (appId: string, patch: Partial<AppOverride>) => void;
   onResetOverride: (appId: string) => void;
   onRerender: () => void;
@@ -140,6 +142,7 @@ function renderAppsList(container: HTMLElement, deps: AppsSheetDeps): void {
       const wrap = el("div", "app-card-wrap");
       const card = el("a", "app-card");
       card.href = app.url;
+      card.addEventListener("pointerenter", () => deps.onWarmOrigin(app.url));
       card.addEventListener("click", (ev) => {
         if (sheetState.editMode) {
           ev.preventDefault();
@@ -148,6 +151,9 @@ function renderAppsList(container: HTMLElement, deps: AppsSheetDeps): void {
           return;
         }
         deps.onTrackLaunch({ url: app.url, appId: app.id, title: app.name, iconUrl: app.iconUrl });
+        if (ev.button === 0 && !ev.metaKey && !ev.ctrlKey && !ev.shiftKey && !ev.altKey) {
+          deps.onNavigateStart(card);
+        }
       });
       card.addEventListener("auxclick", (ev) => {
         if (ev.button === 1 && !sheetState.editMode) {
